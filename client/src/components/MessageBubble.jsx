@@ -129,7 +129,11 @@ export default function MessageBubble({ message, isStreaming = false }) {
                     type="button"
                     key={i}
                     onClick={() => openAttachment(a)}
-                    title="View image"
+                    // Images are the one attachment that costs input tokens by
+                    // being LOOKED at: providers tile them into ordinary input
+                    // tokens, typically 600-2,000 for a screenshot. Nothing else
+                    // in the UI says so, and only Gemini reports the number.
+                    title="View image — note that images are billed as input tokens (roughly 600–2,000 for a screenshot, depending on the model and its size)"
                     className="block transition-transform hover:scale-[1.02]"
                   >
                     <img

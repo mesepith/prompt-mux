@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowUp, Coins, Image as ImageIcon, Sigma, Zap } from 'lucide-react';
+import { ArrowDown, ArrowUp, Coins, Image as ImageIcon, Save, Sigma, Zap } from 'lucide-react';
 import { useStore } from '../store/useStore.js';
 import { formatCost, formatTokens, formatTokensFull, messageCost, splitInput } from '../lib/usage.js';
 
@@ -8,12 +8,14 @@ function UsageTable({ usage, model }) {
   // Cache hits are part of Input, so they get their own row at their own rate
   // rather than being folded in — otherwise the arithmetic in this table wouldn't
   // add up to the cost shown beside it.
-  const { fullPrice, cachePrice } = splitInput(usage);
+  const { fullPrice, cachePrice, writePrice } = splitInput(usage);
   const cachedRate =
     typeof model?.price?.cachedIn === 'number' ? model.price.cachedIn : model?.price?.in;
+  const writeRate =
+    typeof model?.price?.cacheWrite === 'number' ? model.price.cacheWrite : model?.price?.in;
   const rows = [
     {
-      label: cachePrice > 0 ? 'Input (new)' : 'Input',
+      label: cachePrice > 0 || writePrice > 0 ? 'Input (new)' : 'Input',
       tokens: fullPrice,
       rate: model?.price?.in,
       subtotal: model?.price ? (fullPrice * model.price.in) / 1e6 : null,
@@ -25,6 +27,36 @@ function UsageTable({ usage, model }) {
             tokens: cachePrice,
             rate: cachedRate,
             subtotal: model?.price ? (cachePrice * cachedRate) / 1e6 : null,
+          },
+        ]
+      : []),
+    ...(writePrice > 0
+      ? [
+          {
+            // Charged at a PREMIUM, not a discount — this is the turn that fills
+            // the cache so the later ones can be cheap.
+            label: 'Input (cache write)',
+            tokens: writePrice,
+            rate: writeRate,
+            subtotal: model?.price ? (writePrice * writeRate) / 1e6 : null,
+          },
+        ]
+      : []),
+    // Last of the input rows, and deliberately so: images cut ACROSS the three
+    // rates above rather than sitting inside any one of them. Directly under
+    // "Input (new)" it read as a subdivision of that row, which it can exceed on a
+    // cached turn.
+    ...(usage.imageInputTokens > 0
+      ? [
+          {
+            // "≈" whenever the figure is our own estimate rather than the
+            // provider's count. Only Google reports it; presenting a guess in the
+            // same style as a measurement would be the actual bug here.
+            label: usage.imageTokensEstimated ? 'of input, images (est.)' : 'of input, images',
+            tokens: usage.imageInputTokens,
+            approx: Boolean(usage.imageTokensEstimated),
+            rate: model?.price?.in,
+            subtotal: null, // already inside the Input rows above — never re-billed
           },
         ]
       : []),
@@ -41,7 +73,10 @@ function UsageTable({ usage, model }) {
         {rows.map((r) => (
           <tr key={r.label} className="border-t border-white/[0.06] text-zinc-400">
             <td className="py-1.5">{r.label}</td>
-            <td className="py-1.5 text-right text-zinc-200">{formatTokensFull(r.tokens)}</td>
+            <td className="py-1.5 text-right text-zinc-200">
+              {r.approx ? '≈' : ''}
+              {formatTokensFull(r.tokens)}
+            </td>
             <td className="py-1.5 text-right">{r.rate != null ? `$${r.rate}` : '—'}</td>
             <td className="py-1.5 text-right text-zinc-200">
               {r.subtotal != null ? formatCost(r.subtotal) : '—'}
@@ -117,6 +152,16 @@ export default function MessageMeta({ message, isStreaming = false }) {
   const cachedTokens =
     splitInput(usage).cachePrice + splitInput(visionUsage).cachePrice;
   const hasCacheRate = typeof model?.price?.cachedIn === 'number';
+  // The other half of caching, and the half nobody expects: the turn that FILLS
+  // the cache is charged a premium. Shown in amber rather than green because it is
+  // a cost, not a saving.
+  const writtenTokens =
+    splitInput(usage).writePrice + splitInput(visionUsage).writePrice;
+  const hasWriteRate = typeof model?.price?.cacheWrite === 'number';
+  // Images are billed as ordinary input tokens, but they are a big enough slice of
+  // a prompt to be worth calling out on the pill rather than only on hover.
+  const imageTokens = (usage?.imageInputTokens || 0) + (visionUsage?.imageInputTokens || 0);
+  const imageEstimated = Boolean(usage?.imageTokensEstimated || visionUsage?.imageTokensEstimated);
   const liveTokens = isStreaming ? Math.ceil(message.content.length / 4) : 0;
 
   return (
@@ -164,6 +209,34 @@ export default function MessageMeta({ message, isStreaming = false }) {
                 <Zap size={11} />
                 {formatTokens(cachedTokens)} cached
                 {!hasCacheRate && <span className="text-amber-400/80">*</span>}
+              </span>
+            )}
+            {writtenTokens > 0 && (
+              <span
+                className="flex items-center gap-1 text-amber-400/80"
+                title={
+                  hasWriteRate
+                    ? `${formatTokensFull(writtenTokens)} of the input was written into the provider's cache, billed at the higher cache-write rate. Later turns that reuse it are charged the cheap cached rate instead.`
+                    : `${formatTokensFull(writtenTokens)} of the input was written into the provider's cache. This model has no cache-write price set, so it is billed at the normal input rate here — the real charge may be higher. Set it in the admin Models editor.`
+                }
+              >
+                <Save size={11} />
+                {formatTokens(writtenTokens)} written
+                {!hasWriteRate && <span className="text-amber-400/80">*</span>}
+              </span>
+            )}
+            {imageTokens > 0 && (
+              <span
+                className="flex items-center gap-1 text-sky-300/80"
+                title={
+                  imageEstimated
+                    ? `About ${formatTokensFull(imageTokens)} of the input tokens were the attached image(s). This provider does not report the figure, so it is estimated from the image dimensions — the real number is usually within a few percent. Images are billed as ordinary input tokens, not charged separately.`
+                    : `${formatTokensFull(imageTokens)} of the input tokens were the attached image(s), as reported by the provider. Images are billed as ordinary input tokens, not charged separately.`
+                }
+              >
+                <ImageIcon size={11} />
+                {imageEstimated ? '≈' : ''}
+                {formatTokens(imageTokens)} image
               </span>
             )}
             <span className="flex items-center gap-1" title="Output tokens">
@@ -232,7 +305,8 @@ export default function MessageMeta({ message, isStreaming = false }) {
         )}
         {(usage || visionUsage) && (
           <p className="mt-1.5 text-[10px] text-zinc-600">
-            Provider-reported usage; cache-hit discounts not included.
+            Provider-reported usage, priced at this model's rates
+            {imageEstimated ? '. Image tokens are estimated from the image size' : ''}.
           </p>
         )}
       </div>

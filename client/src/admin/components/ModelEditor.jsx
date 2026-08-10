@@ -37,6 +37,7 @@ function toFormState(model, isNew) {
     priceIn: model.price?.in ?? null,
     priceOut: model.price?.out ?? null,
     priceCachedIn: model.price?.cachedIn ?? null,
+    priceCacheWrite: model.price?.cacheWrite ?? null,
     currency: model.currency || 'USD',
     contextWindow: model.contextWindow ?? null,
     maxOutput: model.maxOutput ?? null,
@@ -81,6 +82,18 @@ function validate(form) {
   if (priceOut) errors.priceOut = priceOut;
   const priceCachedIn = validatePrice(form.priceCachedIn);
   if (priceCachedIn) errors.priceCachedIn = priceCachedIn;
+  const priceCacheWrite = validatePrice(form.priceCacheWrite);
+  if (priceCacheWrite) errors.priceCacheWrite = priceCacheWrite;
+  // Not a format error but a meaning error: a write rate below the input rate is
+  // the cached-read figure in the wrong box, and it would silently discount the
+  // most expensive turn of every conversation.
+  else if (
+    typeof form.priceCacheWrite === 'number' &&
+    typeof form.priceIn === 'number' &&
+    form.priceCacheWrite < form.priceIn
+  ) {
+    errors.priceCacheWrite = 'Cache writes cost more than plain input, not less — check this figure.';
+  }
 
   const context = validateCount(form.contextWindow, 'Context window');
   if (context) errors.contextWindow = context;
@@ -178,10 +191,14 @@ export default function ModelEditor() {
     in: form.priceIn,
     out: form.priceOut,
     cachedIn: form.priceCachedIn,
+    cacheWrite: form.priceCacheWrite,
   });
 
   const hasAnyPrice =
-    form.priceIn !== null || form.priceOut !== null || form.priceCachedIn !== null;
+    form.priceIn !== null ||
+    form.priceOut !== null ||
+    form.priceCachedIn !== null ||
+    form.priceCacheWrite !== null;
 
   /** Only changed keys go to PATCH, so two admins editing different fields don't clobber each other. */
   const buildPatch = () => {
@@ -208,7 +225,8 @@ export default function ModelEditor() {
     if (
       (price.in ?? null) !== form.priceIn ||
       (price.out ?? null) !== form.priceOut ||
-      (price.cachedIn ?? null) !== form.priceCachedIn
+      (price.cachedIn ?? null) !== form.priceCachedIn ||
+      (price.cacheWrite ?? null) !== form.priceCacheWrite
     ) {
       patch.price = buildPrice();
     }
@@ -374,12 +392,24 @@ export default function ModelEditor() {
           <Field
             label="Cached input / 1M"
             error={errors.priceCachedIn}
-            hint="Optional, for providers that bill cache reads separately."
+            hint="Optional, for providers that bill cache reads separately. Cheaper than input — usually about a tenth."
           >
             <NumberInput
               value={form.priceCachedIn}
               step={0.01}
               onChange={(value) => set('priceCachedIn', value)}
+              placeholder="optional"
+            />
+          </Field>
+          <Field
+            label="Cache write / 1M"
+            error={errors.priceCacheWrite}
+            hint="Optional. DEARER than input (often 1.25x) — this is the premium for filling the cache. Left empty, writes bill at the input rate, which under-quotes."
+          >
+            <NumberInput
+              value={form.priceCacheWrite}
+              step={0.01}
+              onChange={(value) => set('priceCacheWrite', value)}
               placeholder="optional"
             />
           </Field>

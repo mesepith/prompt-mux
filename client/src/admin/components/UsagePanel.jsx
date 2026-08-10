@@ -166,6 +166,10 @@ function TokenTiles({ totals }) {
   // number for "why is the bill this size": in a long chat most input is the
   // history being re-sent, and a high figure here means it is being re-sent cheaply.
   const share = input > 0 ? Math.round((cached / input) * 100) : 0;
+  // The write side is the cost that pays for the saving on the left: a big number
+  // here with a big number there is caching working, not caching failing.
+  const written = totals.cacheWriteTokens || 0;
+  const writeShare = input > 0 ? Math.round((written / input) * 100) : 0;
   return (
     <>
       <StatTile label="Input" value={num(input)} hint="tokens" />
@@ -173,6 +177,15 @@ function TokenTiles({ totals }) {
         label="Cached input"
         value={num(cached)}
         hint={input > 0 ? `${share}% of input, billed at the cache rate` : 'inside input, not extra'}
+      />
+      <StatTile
+        label="Cache writes"
+        value={num(written)}
+        hint={
+          input > 0
+            ? `${writeShare}% of input, billed at the higher write rate`
+            : 'inside input, not extra'
+        }
       />
       <StatTile label="Output" value={num(totals.outputTokens)} hint="tokens" />
       <StatTile
@@ -222,7 +235,7 @@ function IpCell({ ips, count, fallback }) {
   );
 }
 
-function TokenCells({ input, cached, output, reasoning, total }) {
+function TokenCells({ input, cached, written, images, imagesEstimated, output, reasoning, total }) {
   const share = input > 0 && cached > 0 ? Math.round((cached / input) * 100) : 0;
   return (
     <>
@@ -238,6 +251,35 @@ function TokenCells({ input, cached, output, reasoning, total }) {
         title={cached > 0 ? `${share}% of the input was served from the provider's cache` : 'no cache hits'}
       >
         {cached > 0 ? num(cached) : '—'}
+      </Td>
+      {/* Also part of Input, and the part that costs MORE — the premium paid to
+          fill the cache that the column to the left then reads back cheaply. */}
+      <Td
+        align="right"
+        className={clsx('tabular-nums', written > 0 ? 'text-amber-400/80' : 'text-zinc-600')}
+        title={
+          written > 0
+            ? 'input written into the provider’s cache, billed at the higher cache-write rate'
+            : 'nothing written to cache'
+        }
+      >
+        {written > 0 ? num(written) : '—'}
+      </Td>
+      {/* Also inside Input, but unlike the two before it this one carries NO
+          separate rate — providers tokenize an image into ordinary input tokens.
+          Reported so an image-heavy account can see why its input is large. */}
+      <Td
+        align="right"
+        className={clsx('tabular-nums', images > 0 ? 'text-sky-300/80' : 'text-zinc-600')}
+        title={
+          images > 0
+            ? imagesEstimated
+              ? 'estimated from the image dimensions — this provider does not report the figure. Billed as ordinary input tokens.'
+              : 'reported by the provider. Billed as ordinary input tokens, not charged separately.'
+            : 'no images'
+        }
+      >
+        {images > 0 ? `${imagesEstimated ? '≈' : ''}${num(images)}` : '—'}
       </Td>
       <Td align="right" className="tabular-nums text-zinc-400">
         {num(output)}
@@ -349,6 +391,8 @@ function PeopleLevel({ usage, onOpen }) {
                 </Th>
                 <Th align="right">Input</Th>
                 <Th align="right" title="Part of Input, billed at the cached rate">Cached</Th>
+                <Th align="right" title="Part of Input, billed at the higher cache-write rate — the premium for filling the cache">Written</Th>
+                <Th align="right" title="Part of Input. Images become ordinary input tokens — there is no separate image charge. A ≈ means we estimated it because the provider does not report it.">Images</Th>
                 <Th align="right">Output</Th>
                 <Th align="right">Reasoning</Th>
                 <Th align="right">Total tokens</Th>
@@ -360,7 +404,7 @@ function PeopleLevel({ usage, onOpen }) {
             </thead>
             <tbody>
               {users.length === 0 ? (
-                <EmptyRow colSpan={10}>
+                <EmptyRow colSpan={13}>
                   {windowed
                     ? 'No messages were billed in these dates.'
                     : 'Nothing has been billed yet.'}
@@ -398,6 +442,9 @@ function PeopleLevel({ usage, onOpen }) {
                     <TokenCells
                       input={row.inputTokens}
                       cached={row.cachedInputTokens}
+                      written={row.cacheWriteTokens}
+                      images={row.imageInputTokens}
+                      imagesEstimated={row.imageTokensEstimated}
                       output={row.outputTokens}
                       reasoning={row.reasoningTokens}
                       total={row.totalTokens}
@@ -475,6 +522,8 @@ function ChatsLevel({ owner, ownerKey, chatsRes, windowed, onOpen }) {
                 <Th align="right">Messages</Th>
                 <Th align="right">Input</Th>
                 <Th align="right" title="Part of Input, billed at the cached rate">Cached</Th>
+                <Th align="right" title="Part of Input, billed at the higher cache-write rate — the premium for filling the cache">Written</Th>
+                <Th align="right" title="Part of Input. Images become ordinary input tokens — there is no separate image charge. A ≈ means we estimated it because the provider does not report it.">Images</Th>
                 <Th align="right">Output</Th>
                 <Th align="right">Reasoning</Th>
                 <Th align="right">Total</Th>
@@ -488,7 +537,7 @@ function ChatsLevel({ owner, ownerKey, chatsRes, windowed, onOpen }) {
             </thead>
             <tbody>
               {chats.length === 0 ? (
-                <EmptyRow colSpan={12}>This owner has no chats.</EmptyRow>
+                <EmptyRow colSpan={15}>This owner has no chats.</EmptyRow>
               ) : (
                 chats.map((chat) => (
                   <tr
@@ -528,6 +577,9 @@ function ChatsLevel({ owner, ownerKey, chatsRes, windowed, onOpen }) {
                     <TokenCells
                       input={chat.inputTokens}
                       cached={chat.cachedInputTokens}
+                      written={chat.cacheWriteTokens}
+                      images={chat.imageInputTokens}
+                      imagesEstimated={chat.imageTokensEstimated}
                       output={chat.outputTokens}
                       reasoning={chat.reasoningTokens}
                       total={chat.totalTokens}
@@ -687,6 +739,9 @@ function MessageRows({ message }) {
             <TokenCells
               input={message.chat.inputTokens}
               cached={message.chat.cachedInputTokens}
+              written={message.chat.cacheWriteTokens}
+              images={message.chat.imageInputTokens}
+              imagesEstimated={message.chat.imageTokensEstimated}
               output={message.chat.outputTokens}
               reasoning={message.chat.reasoningTokens}
             />
@@ -698,19 +753,24 @@ function MessageRows({ message }) {
           // A user message carries no usage, and an assistant message can have a
           // vision leg without a reply leg. Dashes, so "no tokens" never reads as
           // "zero tokens".
+          //
+          // The count here must match the branch above exactly — five token cells
+          // plus cost. One short and every cell after it slides left, which silently
+          // prints one column's number under another column's heading.
           <>
-            <Td align="right">
-              <Dash />
-            </Td>
-            <Td align="right">
-              <Dash />
-            </Td>
-            <Td align="right">
-              <Dash />
-            </Td>
-            <Td align="right">
-              <Dash />
-            </Td>
+            {[
+              'input',
+              'cached',
+              'written',
+              'images',
+              'output',
+              'reasoning',
+              'cost',
+            ].map((column) => (
+              <Td key={column} align="right">
+                <Dash />
+              </Td>
+            ))}
           </>
         )}
       </tr>
@@ -744,6 +804,9 @@ function MessageRows({ message }) {
           <TokenCells
             input={message.vision.inputTokens}
             cached={message.vision.cachedInputTokens}
+            written={message.vision.cacheWriteTokens}
+            images={message.vision.imageInputTokens}
+            imagesEstimated={message.vision.imageTokensEstimated}
             output={message.vision.outputTokens}
             reasoning={message.vision.reasoningTokens}
           />
@@ -842,6 +905,8 @@ function MessagesLevel({ chatRes }) {
                 <Th>Model</Th>
                 <Th align="right">Input</Th>
                 <Th align="right" title="Part of Input, billed at the cached rate">Cached</Th>
+                <Th align="right" title="Part of Input, billed at the higher cache-write rate — the premium for filling the cache">Written</Th>
+                <Th align="right" title="Part of Input. Images become ordinary input tokens — there is no separate image charge. A ≈ means we estimated it because the provider does not report it.">Images</Th>
                 <Th align="right">Output</Th>
                 <Th align="right">Reasoning</Th>
                 <Th align="right">Cost</Th>
@@ -849,7 +914,7 @@ function MessagesLevel({ chatRes }) {
             </thead>
             <tbody>
               {messages.length === 0 ? (
-                <EmptyRow colSpan={8}>This chat has no messages.</EmptyRow>
+                <EmptyRow colSpan={11}>This chat has no messages.</EmptyRow>
               ) : (
                 messages.map((message) => <MessageRows key={message._id} message={message} />)
               )}

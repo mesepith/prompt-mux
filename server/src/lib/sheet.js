@@ -339,20 +339,43 @@ function applyMerges(rows, merges) {
   }
 }
 
+/** A value that reads as data rather than as a column name. */
+const DATAISH = /^-?[\d,]+(\.\d+)?%?$|^\d{4}-\d{2}/;
+
+/** How many filled cells a row needs before it can be believed as a header. */
+const headerWidthNeeded = (widest) => (widest <= 2 ? widest : Math.max(2, Math.ceil(widest * 0.6)));
+
+/** Rows to look through before giving up on finding a header. */
+const HEADER_SEARCH_ROWS = 10;
+
 /**
- * Does row 1 name the columns, or is it already data?
+ * WHICH row names the columns — not "is row 1 a header".
  *
- * Most sheets lead with a header, but plenty do not — a summary block of
- * `Opening balance | 12000` pairs is common. Assuming a header there eats a real
- * row of data and labels the rest of the column with a number, so the model is
- * told "the column called 12000", and the row silently disappears.
+ * Three real shapes have to come out right, and assuming row 1 gets two of them
+ * wrong:
+ *  - an ordinary table: row 1 is the header;
+ *  - a summary block of `Opening balance | 12000` pairs: there is NO header, and
+ *    treating row 1 as one eats a real row and names a column after a number;
+ *  - an exported statement or report: a title, a blank line, an account number,
+ *    and only THEN the header. Real bank and accounting exports nearly all look
+ *    like this. Taking row 1 labels every column after the report's title and
+ *    demotes the actual header to a data row.
+ *
+ * The signal that separates a header from a title is WIDTH: a header fills the
+ * columns the table uses, a title occupies one cell. Returns the row's index, or
+ * -1 when the sheet genuinely has no header.
  */
-export function looksLikeHeaderRow(rows) {
-  if (rows.length < 2) return false;
-  const cells = rows[0].cells.filter((c) => c !== undefined && c !== '');
-  if (!cells.length) return false;
-  const dataish = /^-?[\d,]+(\.\d+)?%?$|^\d{4}-\d{2}/;
-  return cells.every((c) => !dataish.test(String(c).trim()));
+export function findHeaderRow(rows, widest) {
+  if (rows.length < 2) return -1;
+  const need = headerWidthNeeded(widest);
+  const limit = Math.min(rows.length - 1, HEADER_SEARCH_ROWS);
+  for (let i = 0; i < limit; i++) {
+    const cells = rows[i].cells.filter((cell) => cell !== undefined && cell !== '');
+    if (cells.length < need) continue; // a title or a stray note, not a header
+    if (cells.some((cell) => DATAISH.test(String(cell).trim()))) continue; // already data
+    return i;
+  }
+  return -1;
 }
 
 /** One sheet as an addressed markdown grid. */
@@ -360,8 +383,11 @@ function renderSheet(sheet, index, total, budget) {
   const { name, rows, merges, formulas, hiddenRows, widest, truncatedScan } = sheet;
   const cols = Math.min(widest, MAX_COLS);
   const out = [];
-  const hasHeader = looksLikeHeaderRow(rows);
-  const dataRows = hasHeader ? Math.max(0, rows.length - 1) : rows.length;
+  const headerAt = findHeaderRow(rows, widest);
+  // Anything above the header is a title block: keep it, but out of the grid, or
+  // it sits under column names it has nothing to do with.
+  const preamble = headerAt > 0 ? rows.slice(0, headerAt) : [];
+  const dataRows = headerAt >= 0 ? rows.length - headerAt - 1 : rows.length;
   const shown = rows.length > HEAD_ROWS + TAIL_ROWS ? HEAD_ROWS + TAIL_ROWS : rows.length;
 
   out.push(
@@ -373,15 +399,24 @@ function renderSheet(sheet, index, total, budget) {
   if (widest > MAX_COLS) out.push(`(columns ${colName(MAX_COLS)}–${colName(widest - 1)} omitted)`);
   if (merges.length) out.push(`Merged: ${merges.slice(0, 12).join(' · ')}`);
 
-  const header = hasHeader ? rows[0] : null;
+  if (preamble.length) {
+    out.push(
+      `Above the table: ${preamble
+        .map((r) => `row ${r.number}: ${gridCell(r.cells.filter(Boolean).join(' '))}`)
+        .slice(0, 6)
+        .join(' · ')}`
+    );
+  }
+
+  const header = headerAt >= 0 ? rows[headerAt] : null;
   const headerLine = header
     ? `| row | ${Array.from({ length: cols }, (_, c) => `${colName(c)}: ${gridCell(header.cells[c] ?? '')}`).join(' | ')} |`
     : `| row | ${Array.from({ length: cols }, (_, c) => colName(c)).join(' | ')} |`;
   const rule = `|${'---|'.repeat(cols + 1)}`;
   out.push(headerLine, rule);
 
-  // Without a header row, row 1 is data and must stay in the body.
-  const body = hasHeader ? rows.slice(1) : rows;
+  // With no header row, every row is data and must stay in the body.
+  const body = headerAt >= 0 ? rows.slice(headerAt + 1) : rows;
   // Head AND tail: totals live at the bottom of a spreadsheet and are what people
   // actually ask about, so a head-only cut throws away the answer.
   const keep =

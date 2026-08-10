@@ -18,6 +18,7 @@ const priceHistorySchema = new mongoose.Schema(
     in: { type: Number, default: null },
     out: { type: Number, default: null },
     cachedIn: { type: Number, default: null },
+    cacheWrite: { type: Number, default: null },
     source: { type: String, enum: ['seed', 'manual', 'fetched'], default: 'manual' },
     sourceUrl: { type: String, default: null },
     proposalId: { type: mongoose.Schema.Types.ObjectId, ref: 'PriceProposal', default: null },
@@ -48,9 +49,14 @@ const llmModelSchema = new mongoose.Schema(
     price: {
       in: { type: Number, default: null, min: 0 },
       out: { type: Number, default: null, min: 0 },
-      // Cached-input rate where a provider offers one. Informational for now —
-      // the cost estimate uses in/out, because that's what usage reports.
+      // Rate for prompt-cache HITS, where a provider offers one — typically about
+      // a tenth of `in`. Left null, hits fall back to the full `in` rate.
       cachedIn: { type: Number, default: null, min: 0 },
+      // Rate for tokens written INTO the cache. This is a PREMIUM over `in`, not a
+      // discount: vendors charge extra for the turn that fills the cache and then
+      // little for every turn that reads it. Left null, writes fall back to `in`,
+      // which makes the quote a floor rather than an invention.
+      cacheWrite: { type: Number, default: null, min: 0 },
     },
     currency: { type: String, default: 'USD', uppercase: true, trim: true },
     priceSource: { type: String, enum: ['seed', 'manual', 'fetched'], default: 'seed' },

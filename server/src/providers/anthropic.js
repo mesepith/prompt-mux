@@ -29,6 +29,35 @@ export function toAnthropicMessage(m) {
   };
 }
 
+/**
+ * Anthropic's `message_start` usage block -> this app's shape.
+ *
+ * Extracted so the one rule that makes Anthropic agree with every other provider
+ * is directly testable. Its `input_tokens` EXCLUDES both cached and newly-written
+ * tokens, where everyone else's `prompt_tokens` includes them, so they are added
+ * back: `inputTokens` must always mean "the whole prompt", with the two cache
+ * figures as subsets of it. Get this wrong and a cache hit looks like the prompt
+ * shrank, which reads as a discount that was never given.
+ *
+ * Measured: a first call reports `cache_creation_input_tokens: 38000` with
+ * `cache_read_input_tokens: 0`, and the repeat reports the mirror image. Both must
+ * come out at the same 38,009-token prompt.
+ */
+export function normalizeAnthropicUsage(u) {
+  const n = (value) => (typeof value === 'number' && value > 0 ? Math.round(value) : 0);
+  const read = n(u?.cache_read_input_tokens);
+  // Writing the cache is billed at a premium over ordinary input, and the 1-hour
+  // cache costs more than the 5-minute one. This app only ever asks for the
+  // 5-minute (ephemeral) cache, so a single write figure is enough — if a 1-hour
+  // breakpoint is ever added, `u.cache_creation` splits the two out.
+  const written = n(u?.cache_creation_input_tokens);
+  return {
+    inputTokens: n(u?.input_tokens) + read + written,
+    cachedInputTokens: read,
+    cacheWriteTokens: written,
+  };
+}
+
 export async function streamChat({ apiKey, baseURL, apiModel, messages, system, signal, onToken, maxTokens }) {
   // baseURL lets an admin point this adapter at an Anthropic-compatible gateway
   // (added from the dashboard as a new company) without a code change.
@@ -47,18 +76,13 @@ export async function streamChat({ apiKey, baseURL, apiModel, messages, system, 
   let content = '';
   let inputTokens = 0;
   let cachedInputTokens = 0;
+  let cacheWriteTokens = 0;
   let outputTokens = 0;
   for await (const event of stream) {
     if (event.type === 'message_start') {
-      const u = event.message?.usage || {};
-      // Anthropic's input_tokens EXCLUDES cached ones, unlike everyone else's
-      // prompt_tokens. Add them back so inputTokens always means "the size of the
-      // prompt" and cachedInputTokens is a subset of it — otherwise a cache hit
-      // would look like the prompt had shrunk.
-      const read = u.cache_read_input_tokens ?? 0;
-      const written = u.cache_creation_input_tokens ?? 0;
-      cachedInputTokens = read;
-      inputTokens = (u.input_tokens ?? 0) + read + written;
+      ({ inputTokens, cachedInputTokens, cacheWriteTokens } = normalizeAnthropicUsage(
+        event.message?.usage
+      ));
     } else if (event.type === 'message_delta') {
       // output_tokens is cumulative across message_delta events
       outputTokens = event.usage?.output_tokens ?? outputTokens;
@@ -69,7 +93,13 @@ export async function streamChat({ apiKey, baseURL, apiModel, messages, system, 
   }
   const usage =
     inputTokens || outputTokens
-      ? { inputTokens, outputTokens, totalTokens: inputTokens + outputTokens, cachedInputTokens }
+      ? {
+          inputTokens,
+          outputTokens,
+          totalTokens: inputTokens + outputTokens,
+          cachedInputTokens,
+          cacheWriteTokens,
+        }
       : null;
   return { content, usage };
 }

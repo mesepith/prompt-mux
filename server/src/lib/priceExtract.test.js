@@ -14,6 +14,7 @@ import {
   normalizeToPerMillion,
   parsePriceReply,
   matchProposalItems,
+  cacheWriteIsImplausible,
 } from './priceExtract.js';
 
 const MODELS = [
@@ -466,4 +467,88 @@ test('a correctly-ordered cached price is left alone', () => {
   assert.equal(items[0].inPrice, 0.95);
   assert.equal(items[0].cachedInPrice, 0.16);
   assert.ok(!warnings.some((w) => /swapped back/i.test(w)));
+});
+
+test('a cache-write price is kept when it is dearer than input, as it must be', () => {
+  const { items, warnings } = parsePriceReply(
+    JSON.stringify({
+      items: [
+        {
+          modelSlug: 'claude-sonnet',
+          label: 'Claude Sonnet 4.5',
+          unit: 'per 1M tokens',
+          inPrice: 3,
+          outPrice: 15,
+          cachedInPrice: 0.3,
+          cacheWritePrice: 3.75,
+        },
+      ],
+    })
+  );
+  assert.equal(items[0].cacheWritePrice, 3.75);
+  assert.ok(!warnings.some((w) => /cache-write/i.test(w)));
+});
+
+test('a cache-write price cheaper than input is dropped, not applied', () => {
+  // Writing to a cache is a premium, never a discount — a "write" price below the
+  // input price is the cached-READ figure mislabelled, and applying it would
+  // discount the single most expensive turn of a conversation.
+  const { items, warnings } = parsePriceReply(
+    JSON.stringify({
+      items: [
+        {
+          modelSlug: 'gpt-5',
+          label: 'GPT-5',
+          unit: 'per 1M tokens',
+          inPrice: 1.25,
+          outPrice: 10,
+          cacheWritePrice: 0.125,
+        },
+      ],
+    })
+  );
+  assert.equal(items.length, 1, 'the row still applies its input/output prices');
+  assert.equal(items[0].inPrice, 1.25);
+  assert.equal(items[0].cacheWritePrice, null, 'the impossible figure is dropped');
+  assert.ok(
+    warnings.some((w) => /cache-write/i.test(w)),
+    'and the reviewer is told why'
+  );
+});
+
+test('a missing cache-write price is simply null, not an error', () => {
+  const { items } = parsePriceReply(
+    JSON.stringify({
+      items: [{ modelSlug: 'gpt-5', label: 'GPT-5', unit: 'per 1M tokens', inPrice: 1.25, outPrice: 10 }],
+    })
+  );
+  assert.equal(items[0].cacheWritePrice, null);
+});
+
+test('cacheWriteIsImplausible catches a write rate below the input rate', () => {
+  assert.equal(cacheWriteIsImplausible(0.5, 5), true, 'a read rate wearing the write label');
+  assert.equal(cacheWriteIsImplausible(6.25, 5), false, 'the normal 1.25x premium');
+  assert.equal(cacheWriteIsImplausible(5, 5), false, 'equal is allowed — some vendors do not surcharge');
+});
+
+test('cacheWriteIsImplausible cannot judge what it was not given', () => {
+  // Both null cases matter: the extractor sees rows with no input price at all,
+  // and the apply path must then be the one that catches it against the registry.
+  assert.equal(cacheWriteIsImplausible(0.5, null), false);
+  assert.equal(cacheWriteIsImplausible(null, 5), false);
+  assert.equal(cacheWriteIsImplausible(undefined, undefined), false);
+});
+
+test('a page stating a write price but no input price still yields a row to review', () => {
+  // The extractor cannot judge this row on its own — there is nothing to compare
+  // against — so it must survive to the apply path, which checks it against the
+  // model\'s registry price. This pins the hand-off rather than the verdict.
+  const { items } = parsePriceReply(
+    JSON.stringify({
+      items: [{ modelSlug: 'claude-sonnet', label: 'Sonnet', unit: 'per 1M tokens', outPrice: 25, cacheWritePrice: 0.5 }],
+    })
+  );
+  assert.equal(items.length, 1);
+  assert.equal(items[0].inPrice, null);
+  assert.equal(items[0].cacheWritePrice, 0.5, 'kept here, rejected at apply time against the registry');
 });

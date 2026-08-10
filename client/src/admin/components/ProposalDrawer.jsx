@@ -30,19 +30,25 @@ import {
 const EVIDENCE_MAX_CHARS = 90;
 
 function hasProposedPrice(item) {
-  return item.inPrice != null || item.outPrice != null || item.cachedInPrice != null;
+  return (
+    item.inPrice != null ||
+    item.outPrice != null ||
+    item.cachedInPrice != null ||
+    item.cacheWritePrice != null
+  );
 }
 
 /**
- * True when applying the row would change nothing. `cachedIn` has no registry
- * snapshot on the item, so a row that only brings a cached price can never be
- * proven unchanged — it stays a real change.
+ * True when applying the row would change nothing. Neither `cachedIn` nor
+ * `cacheWrite` has a registry snapshot on the item, so a row that only brings one
+ * of those can never be proven unchanged — it stays a real change.
  */
 function isNoChange(item) {
   if (!hasProposedPrice(item)) return false;
   const same = (next, current) => next == null || (current != null && Number(next) === Number(current));
   return (
     item.cachedInPrice == null &&
+    item.cacheWritePrice == null &&
     same(item.inPrice, item.currentIn) &&
     same(item.outPrice, item.currentOut)
   );
@@ -390,6 +396,11 @@ export default function ProposalDrawer() {
                           {item.cachedInPrice != null && (
                             <div className="mt-1 text-[11px] text-zinc-500">
                               cached in {formatPrice(item.cachedInPrice)}
+                            </div>
+                          )}
+                          {item.cacheWritePrice != null && (
+                            <div className="mt-1 text-[11px] text-amber-300/70">
+                              cache write {formatPrice(item.cacheWritePrice)}
                             </div>
                           )}
                           {item.currency && item.currency !== 'USD' && (

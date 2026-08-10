@@ -39,6 +39,21 @@ const messageSchema = new mongoose.Schema(
       // Prompt-cache hits — a SUBSET of inputTokens, never an addition. Priced at
       // price.cachedIn (roughly a tenth of price.in) where a model has that rate.
       cachedInputTokens: { type: Number },
+      // Tokens this call wrote INTO the cache. Also a subset of inputTokens, and
+      // disjoint from cachedInputTokens. Priced at price.cacheWrite, which is a
+      // PREMIUM over price.in rather than a discount — filling the cache costs
+      // more than plain input. Absent on messages stored before this was captured,
+      // which therefore price exactly as they always did.
+      cacheWriteTokens: { type: Number },
+      // How much of the prompt was image. Also a SUBSET of inputTokens and billed
+      // at the same input rate — providers tokenize an image into ordinary input
+      // tokens, they do not charge a separate image price. Gemini reports this
+      // directly; for other providers it is estimated from the image's pixel
+      // dimensions, in which case imageTokensEstimated is set.
+      imageInputTokens: { type: Number },
+      // True when imageInputTokens came from our own formula rather than the
+      // provider. The UI must not present an estimate as a measurement.
+      imageTokensEstimated: { type: Boolean },
     },
     // Token usage reported by the provider (assistant messages only).
     usage: {
@@ -48,6 +63,21 @@ const messageSchema = new mongoose.Schema(
       // Prompt-cache hits — a SUBSET of inputTokens, never an addition. Priced at
       // price.cachedIn (roughly a tenth of price.in) where a model has that rate.
       cachedInputTokens: { type: Number },
+      // Tokens this call wrote INTO the cache. Also a subset of inputTokens, and
+      // disjoint from cachedInputTokens. Priced at price.cacheWrite, which is a
+      // PREMIUM over price.in rather than a discount — filling the cache costs
+      // more than plain input. Absent on messages stored before this was captured,
+      // which therefore price exactly as they always did.
+      cacheWriteTokens: { type: Number },
+      // How much of the prompt was image. Also a SUBSET of inputTokens and billed
+      // at the same input rate — providers tokenize an image into ordinary input
+      // tokens, they do not charge a separate image price. Gemini reports this
+      // directly; for other providers it is estimated from the image's pixel
+      // dimensions, in which case imageTokensEstimated is set.
+      imageInputTokens: { type: Number },
+      // True when imageInputTokens came from our own formula rather than the
+      // provider. The UI must not present an estimate as a measurement.
+      imageTokensEstimated: { type: Boolean },
       reasoningTokens: { type: Number },
     },
     // Set when generation failed (bad API key, rate limit, ...).

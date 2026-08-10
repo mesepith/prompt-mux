@@ -189,6 +189,52 @@ test('hidden sheets and hidden rows are omitted AND disclosed', async () => {
   assert.match(text, /"Salaries" \(hidden\) — omitted/, 'and that a whole sheet was skipped');
 });
 
+const inline = (ref, text) => `<c r="${ref}" t="inlineStr"><is><t>${text}</t></is></c>`;
+
+test('a report with a title block finds the REAL header, not the title', async () => {
+  // The shape almost every bank/accounting export has: a title, a blank line, an
+  // account line, then the table. Taking row 1 names every column after the
+  // report title and demotes the actual header to a data row.
+  const url = await makeXlsx({
+    sheets: [
+      {
+        name: 'Statement',
+        xml:
+          row(1, inline('A1', 'ACME Bank — Account Statement')) +
+          row(3, inline('A3', 'Account: 1234567890')) +
+          row(5, inline('A5', 'Date') + inline('B5', 'Description') + inline('C5', 'Debit') + inline('D5', 'Credit') + inline('E5', 'Balance')) +
+          row(6, inline('A6', '2026-03-19') + inline('B6', 'ATM withdrawal') + c('C6', '200') + c('E6', '11800')) +
+          row(7, inline('A7', '2026-03-20') + inline('B7', 'Salary') + c('D7', '5000') + c('E7', '16800')),
+      },
+    ],
+  });
+  const { text } = await extractSheetText(url, 'Bank_Statement.xlsx');
+  assert.match(text, /A: Date \| B: Description \| C: Debit \| D: Credit \| E: Balance/, 'row 5 is the header');
+  assert.equal(/A: ACME Bank/.test(text), false, 'the title must not become a column name');
+  assert.match(text, /Above the table: row 1: ACME Bank — Account Statement · row 3: Account: 1234567890/,
+    'the title block is kept, just out of the grid');
+  assert.equal(/^\| 5 \| Date \|/m.test(text), false, 'the header is not also a data row');
+  assert.match(text, /2 data rows/, 'and the count excludes the preamble');
+});
+
+test('a wide title line is not mistaken for a header', async () => {
+  // A one-cell title in a 5-column table is 20% filled; a header fills the table.
+  const url = await makeXlsx({
+    sheets: [
+      {
+        name: 'S',
+        xml:
+          row(1, inline('A1', 'Q3 Report')) +
+          row(2, inline('A2', 'Region') + inline('B2', 'Units') + inline('C2', 'Price')) +
+          row(3, inline('A3', 'North') + c('B3', '10') + c('C3', '5')),
+      },
+    ],
+  });
+  const { text } = await extractSheetText(url, 'w.xlsx');
+  assert.match(text, /A: Region \| B: Units \| C: Price/);
+  assert.match(text, /Above the table: row 1: Q3 Report/);
+});
+
 test('a sheet whose first row is DATA keeps that row instead of eating it', async () => {
   // A label/value summary block has no header. Promoting row 1 loses a real row
   // AND names the column after a number.

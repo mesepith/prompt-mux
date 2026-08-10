@@ -156,6 +156,17 @@ private URL (never `/admin` — see the routing rules below).
     Kimi's K3 page, headed `Input (Cache Hit) | Input (Cache Miss) | Output`, otherwise
     yields `in: $0.30` against a real input price of `$3.00` — a tenfold understatement
     that looks entirely plausible in a diff.
+  - **The same guard must NOT be extended to cache writes — they invert it.** A write is a
+    premium, so `cacheWrite > in` is the normal case and swapping it would move Anthropic's
+    $12.50 write rate into the base-input slot. A write price *below* the input price is
+    instead the cached-**read** figure mislabelled, and is dropped with a warning rather
+    than corrected: there is no second column to swap it with, and falling back to `in` is
+    a floor instead of an invention.
+  - **A pricing page can 200 and still be empty.** DeepSeek's serves only a navigation
+    shell without its trailing slash, so a fetch read a page with no table on it and
+    reported nothing wrong. When adding a `pricingUrl`, fetch it and confirm prices are
+    actually in the *response body* — several vendors render theirs as JSX
+    (`{"$"}0.30`), which is why `hasPricingSignal` stays loose.
   - **A company's prices may span several pages, so a company-level fetch is planned before
     it is paid for.** `lib/pricePlan.js#buildFetchPlan` decides which pages one click reads: a
     company-level `pricingUrl` means ONE call covers every model (DeepSeek — two models, one
@@ -186,10 +197,47 @@ private URL (never `/admin` — see the routing rules below).
 - **Usage & cost**: usage is saved on assistant messages (`Message.usage`) and shown
   client-side via `MessageMeta` (per message: model identity + tokens + cost) and
   `SessionUsage` in `App.jsx` (per chat).
-  Cost comes from each model's `price: { in, out }` (USD per 1M tokens) in the registry,
-  maintained in the dashboard's Models tab (by hand or via a reviewed price proposal).
+  Cost comes from each model's `price: { in, out, cachedIn, cacheWrite }` (USD per 1M
+  tokens) in the registry, maintained in the dashboard's Models tab (by hand or via a
+  reviewed price proposal).
   A model with no price shows tokens only — `toPublicModel` omits `price` unless both rates
   exist, because a half-filled `{ in: null }` would render `NaN` costs.
+  - **Input bills at three rates, and the three parts partition it exactly.** Prompt-cache
+    reads (`cachedInputTokens`) and cache writes (`cacheWriteTokens`) are **disjoint subsets
+    of `inputTokens`**, never additions, so `fresh + cached + written === inputTokens`.
+    Clamp them *sequentially* — `cached = min(cached, input)` then
+    `written = min(written, input - cached)` — because two independent clamps let `fresh`
+    go negative the moment a provider over-reports, which is a credit on someone's bill.
+    Four sites implement this and must agree: `lib/cachedTokens.js#billableInput`,
+    `lib/usageReport.js#costOfCall`, `routes/admin.js`'s overview, and the client's
+    `lib/usage.js#splitInput`. `costParity.test.js` imports the client module into a server
+    test and asserts both engines return the same number — it exists because they had
+    already drifted on negative input.
+  - **The two cache rates run in opposite directions.** `cachedIn` is a discount (about a
+    tenth of `in`); `cacheWrite` is a **premium** (1.25× on the vendors that charge one —
+    only OpenAI and Anthropic today). Missing `cachedIn` bills hits at `in` (overstating is
+    safe; inventing a vendor discount is not). Missing `cacheWrite` also bills at `in`,
+    which is a floor rather than a fiction — and is exactly right for the vendors that
+    charge nothing to write. Neither may make a model "unpriced".
+  - **Anthropic's `input_tokens` excludes both cache figures**, unlike every other vendor's
+    `prompt_tokens`. `providers/anthropic.js#normalizeAnthropicUsage` adds them back so
+    `inputTokens` always means the whole prompt. Any downstream site that adds a
+    `written * cacheWrite` term without also subtracting `written` from the fresh bucket
+    charges those tokens twice.
+  - **Image tokens are reported, never billed.** A provider tokenizes an image into
+    ordinary input tokens, so `imageInputTokens` is a subset of `inputTokens` that must
+    keep `subtotal: null` in any breakdown. Only Google reports the figure; for everyone
+    else `lib/imageTokens.js` estimates it from the image's pixel dimensions and sets
+    `imageTokensEstimated`, which the UI shows as `≈`. **An estimate must never overwrite a
+    reported figure.**
+  - **The image estimators key on the model's COMPANY, not its adapter** — the one place
+    the "route on `adapter` so a new OpenAI-compatible vendor needs no code" rule is
+    deliberately broken. Those vendors share OpenAI's wire protocol but each ships its own
+    vision encoder: the same 1536×1536 image is 2,609 tokens on OpenAI, 3,027 on Z.ai,
+    3,035 on Kimi and 3,080 on Mistral. Each formula in `imageTokens.js` was fitted to live
+    measurements which are kept beside it in `IMAGE_TOKEN_FIXTURES` and asserted by its
+    test — change a formula and you must face the measurements. A vendor that has never
+    been measured (Qwen) gets **no** estimate rather than a borrowed one.
 - **Every message write records both its owner and its client IP.** Neither can be
   reconstructed afterwards, so getting them wrong at write time is unrecoverable.
   - **The owner comes from the conversation, the IP from the request.**
@@ -304,6 +352,14 @@ private URL (never `/admin` — see the routing rules below).
     known cache-breaker (below); a grid is far bigger than a PDF's prose, so paying it twice
     is worse. `sheetInjection` also cuts at a ROW boundary — doc.js and pdf.js both bare-slice,
     which on a grid severs the last row mid-cell.
+  - **`findHeaderRow` looks for the header, it does not assume row 1.** Three shapes have to
+    come out right and "row 1 is the header" gets two of them wrong: an ordinary table; a
+    summary block of `Opening balance | 12000` pairs, which has NO header (assuming one eats a
+    real row and names a column after a number); and an exported statement, where a title, a
+    blank line and an account number sit above the real header — the shape nearly every bank
+    and accounting export has. The signal is WIDTH: a header fills the table's columns, a
+    title occupies one cell. Rows above the header are kept as an `Above the table:` line
+    rather than dropped or left in the grid.
   - Silent-corruption traps the tests pin: date serials (and the 1904 epoch, and the phantom
     1900 leap day), percentages stored as 0.0913 but shown as 9.13%, leading zeros under a
     `00000` format, big integers a float round-trip would mangle, hidden sheets/rows (skipped
@@ -401,6 +457,20 @@ private URL (never `/admin` — see the routing rules below).
     prompt or report one that shrank. `lib/cachedTokens.js` sniffs the field names (they differ
     per vendor) rather than switching on company id, so a new OpenAI-compatible vendor needs
     no code — the adapter rule from above still holds.
+  - **Images cost INPUT tokens, and only Gemini says how many.** Every provider tiles an
+    uploaded image into ordinary input tokens billed at the model's normal `in` rate — there
+    is no separate image price for any chat model here, so the `{ in, out, cachedIn }` table
+    is already arithmetically right. What is missing is attribution: a screenshot is typically
+    600–2,000 tokens (gpt-4o-mini is pathological at ~25k; Pixtral costs 3x Mistral Small for
+    the same image), and on one real message here a 275 KB PNG accounted for ~4,100 of 6,789
+    input tokens with nothing in the UI to point at. `usage.imageInputTokens` captures it where
+    the provider reports it — Gemini's `usageMetadata.promptTokensDetails[]` with
+    `modality: 'IMAGE'` is the ONLY such field; OpenAI, Anthropic, Qwen, Kimi, GLM and Mistral
+    all return nothing. It is a SUBSET of `inputTokens`, so it is shown as "of which images"
+    and never re-billed. Do not add an image charge on top: that double-counts.
+    Artifacts the models WRITE need no image accounting at all — the CSP (`img-src data: blob:`)
+    and the system prompt forbid remote assets, so models draw with CSS/SVG/emoji, which is
+    plain output text. Verified across 68 stored artifacts: zero base64 images, zero remote ones.
   - Priced at `price.cachedIn` (already in the registry, fetched by the price scraper) in BOTH
     `client/src/lib/usage.js#messageCost` and `server/src/lib/usageReport.js#costOfCall` —
     keep the two in step. No `cachedIn` rate means bill hits at the full rate: overstating is

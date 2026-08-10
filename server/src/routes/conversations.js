@@ -12,6 +12,7 @@ import {
 import { SYSTEM_PROMPT } from '../config/systemPrompt.js';
 import { EDIT_SYSTEM_PROMPT, buildEditPrompt, cleanFragment, rootTag } from '../config/editPrompt.js';
 import { streamChat, describeImages } from '../providers/index.js';
+import { sumCalls, withImageEstimate } from '../lib/turnUsage.js';
 import { editFragment as demoEditFragment } from '../providers/demo.js';
 import {
   extractArtifacts,
@@ -621,31 +622,34 @@ router.post('/:id/messages', async (req, res, next) => {
     };
 
     /**
-     * One turn can cost more than one model call (a patch, its repair, a
-     * fallback rewrite). Cost tracking is per message, so those add up — showing
-     * only the last call's usage would under-report what the turn actually spent.
+     * Images the chat model was actually sent this turn. Filled in once the
+     * provider messages are built (below) and read back by `sumUsage`.
+     *
+     * It is the whole conversation's images, not just the newest ones: every image
+     * in the history is re-uploaded on every turn, so every turn pays for all of
+     * them. That is the single most surprising line on an image-heavy bill.
      */
-    const sumUsage = (calls) => {
-      const items = calls.filter(Boolean);
-      if (!items.length) return null;
-      const add = (key) => items.reduce((n, u) => n + (u[key] || 0), 0);
-      const reasoning = add('reasoningTokens');
-      const cached = add('cachedInputTokens');
-      const input = add('inputTokens');
-      const output = add('outputTokens');
-      return {
-        inputTokens: input,
-        outputTokens: output,
-        // Summed like the rest: a repair call re-reads the same prefix, so its hit
-        // belongs to the same turn's bill.
-        ...(cached ? { cachedInputTokens: cached } : {}),
-        // max, not `||`: when one call reports totalTokens and another doesn't,
-        // summing the reported ones alone is a truthy UNDERCOUNT, and the cost
-        // shown to the user would be less than the turn actually spent.
-        totalTokens: Math.max(add('totalTokens'), input + output),
-        ...(reasoning ? { reasoningTokens: reasoning } : {}),
-      };
-    };
+    let promptImageUrls = [];
+
+    /**
+     * One turn can cost more than one model call (a patch, its repair, a fallback
+     * rewrite), so they are summed; then image tokens are filled in for the
+     * providers that don't report them. Both live in lib/turnUsage.js so the
+     * arithmetic is tested without standing up a request.
+     *
+     * The estimate is applied per CALL and then summed, not added once to the
+     * total. Every call in a turn re-sends the whole prompt, images included, so a
+     * 3-call patch turn uploads the image three times and is billed for it three
+     * times — which is exactly what the providers that report the figure
+     * themselves already show. Estimating once made those two paths disagree by a
+     * factor of the call count on the turns that make the most calls.
+     */
+    const sumUsage = (calls) =>
+      sumCalls(
+        (Array.isArray(calls) ? calls : [])
+          .filter(Boolean)
+          .map((usage) => withImageEstimate(usage, promptImageUrls, model))
+      );
 
     try {
       let visionUsage = null;
@@ -684,7 +688,12 @@ router.post('/:id/messages', async (req, res, next) => {
           signal: controller.signal,
         });
         if (describeResult.usage) {
-          visionUsage = { modelId: visionModel.id, ...describeResult.usage };
+          // The vision call is the one that is almost entirely image, so leaving
+          // its image tokens unattributed hides most of what this turn cost.
+          visionUsage = {
+            modelId: visionModel.id,
+            ...withImageEstimate(describeResult.usage, allImages, visionModel),
+          };
         }
         fileDescription = describeResult.description;
 
@@ -755,6 +764,11 @@ router.post('/:id/messages', async (req, res, next) => {
             : {}),
         };
       });
+
+      // Every image actually going up this turn, for the image-token estimate.
+      // Read off the built messages rather than the request body so it counts the
+      // re-sent history too, and stays empty when the model can't take images.
+      promptImageUrls = providerMessages.flatMap((m) => m.images || []);
 
       // Inject the image description into the last provider message (image-only
       // attachments don't carry stored descriptions like PDFs do).

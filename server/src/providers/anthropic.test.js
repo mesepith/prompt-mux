@@ -11,7 +11,7 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { toAnthropicMessage } from './anthropic.js';
+import { normalizeAnthropicUsage, toAnthropicMessage } from './anthropic.js';
 
 const PNG = 'data:image/png;base64,iVBORw0KGgo=';
 
@@ -70,4 +70,56 @@ test('exactly one boundary per request is what the route should produce', () => 
     .map(toAnthropicMessage)
     .filter((m) => JSON.stringify(m).includes('cache_control'));
   assert.equal(marked.length, 1);
+});
+
+/* ------------------------------------------------- usage normalization */
+
+/**
+ * Anthropic is the only provider whose input_tokens EXCLUDES its cache figures.
+ * These two cases are the ones that prove the adapter restores the subset law the
+ * rest of the app's arithmetic assumes.
+ */
+
+test('the creating call and the reading call report the SAME prompt size', () => {
+  // Measured against the live API: the first call writes 38,000 tokens, the repeat
+  // reads the same 38,000 back. Both prompts are identical, so both must total
+  // 38,009 — anything else means a cache hit looks like the prompt shrank.
+  const writing = normalizeAnthropicUsage({
+    input_tokens: 9,
+    cache_creation_input_tokens: 38_000,
+    cache_read_input_tokens: 0,
+  });
+  const reading = normalizeAnthropicUsage({
+    input_tokens: 9,
+    cache_creation_input_tokens: 0,
+    cache_read_input_tokens: 38_000,
+  });
+  assert.equal(writing.inputTokens, 38_009);
+  assert.equal(reading.inputTokens, 38_009);
+  assert.equal(writing.inputTokens, reading.inputTokens);
+});
+
+test('the cache figures come back as SUBSETS of the prompt, not additions', () => {
+  const u = normalizeAnthropicUsage({
+    input_tokens: 9,
+    cache_creation_input_tokens: 38_000,
+    cache_read_input_tokens: 0,
+  });
+  assert.equal(u.cacheWriteTokens, 38_000);
+  assert.equal(u.cachedInputTokens, 0);
+  const fresh = u.inputTokens - u.cachedInputTokens - u.cacheWriteTokens;
+  assert.equal(fresh, 9, 'the three parts partition the prompt exactly');
+  assert.ok(fresh >= 0);
+});
+
+test('a call with no caching at all is just its input', () => {
+  const u = normalizeAnthropicUsage({ input_tokens: 500 });
+  assert.deepEqual(u, { inputTokens: 500, cachedInputTokens: 0, cacheWriteTokens: 0 });
+});
+
+test('missing or nonsense usage never throws and never goes negative', () => {
+  for (const bad of [null, undefined, {}, 'nonsense', { input_tokens: -5 }]) {
+    const u = normalizeAnthropicUsage(bad);
+    assert.ok(u.inputTokens >= 0 && u.cachedInputTokens >= 0 && u.cacheWriteTokens >= 0);
+  }
 });

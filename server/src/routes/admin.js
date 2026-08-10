@@ -52,6 +52,7 @@ import { hitLimit } from '../lib/rateLimit.js';
 import { adminPathSegment, updateAdminPath } from '../config/adminPath.js';
 import { buildFetchPlan, estimatePlanCost } from '../lib/pricePlan.js';
 import {
+  costOfCall,
   messageBreakdown,
   rollUp,
   ownerKey,
@@ -62,6 +63,7 @@ import { htmlToText, stripMdxArtifacts } from '../lib/htmlText.js';
 import {
   PRICE_SYSTEM_PROMPT,
   buildPricePrompt,
+  cacheWriteIsImplausible,
   parsePriceReply,
   matchProposalItems,
 } from '../lib/priceExtract.js';
@@ -224,16 +226,19 @@ function pickEnvName(body, key) {
   return value;
 }
 
-/** `{ in, out, cachedIn }`, each a number in [0, MAX_PRICE] or null. */
+/** Registry price for a model id, or null when it has none. */
+const priceOf = (modelId) => getModel(modelId)?.price || null;
+
+/** `{ in, out, cachedIn, cacheWrite }`, each a number in [0, MAX_PRICE] or null. */
 function pickPrice(body) {
   if (!('price' in body)) return undefined;
   const raw = body.price;
-  if (raw === null) return { in: null, out: null, cachedIn: null };
+  if (raw === null) return { in: null, out: null, cachedIn: null, cacheWrite: null };
   if (typeof raw !== 'object' || Array.isArray(raw)) {
     throw badRequest('price must be an object like { "in": 3, "out": 15 }');
   }
   const price = {};
-  for (const key of ['in', 'out', 'cachedIn']) {
+  for (const key of ['in', 'out', 'cachedIn', 'cacheWrite']) {
     const value = pickNumber(raw, key, { min: 0, max: MAX_PRICE, label: `price.${key}` });
     if (value !== undefined) price[key] = value;
   }
@@ -326,6 +331,7 @@ function priceHistoryResponse(entry) {
     in: entry.in ?? null,
     out: entry.out ?? null,
     cachedIn: entry.cachedIn ?? null,
+    cacheWrite: entry.cacheWrite ?? null,
     source: entry.source || null,
     sourceUrl: entry.sourceUrl ?? null,
     proposalId: entry.proposalId ?? null,
@@ -352,6 +358,7 @@ function modelResponse(doc, { usageCount = 0 } = {}) {
       in: doc.price?.in ?? null,
       out: doc.price?.out ?? null,
       cachedIn: doc.price?.cachedIn ?? null,
+      cacheWrite: doc.price?.cacheWrite ?? null,
     },
     currency: doc.currency || 'USD',
     priceSource: doc.priceSource || 'seed',
@@ -386,6 +393,7 @@ function proposalItemResponse(item) {
     inPrice: item.inPrice ?? null,
     outPrice: item.outPrice ?? null,
     cachedInPrice: item.cachedInPrice ?? null,
+    cacheWritePrice: item.cacheWritePrice ?? null,
     currentIn: item.currentIn ?? null,
     currentOut: item.currentOut ?? null,
     confidence: item.confidence ?? null,
@@ -601,6 +609,7 @@ function currentPrice(doc) {
     in: doc.price?.in ?? null,
     out: doc.price?.out ?? null,
     cachedIn: doc.price?.cachedIn ?? null,
+    cacheWrite: doc.price?.cacheWrite ?? null,
   };
 }
 
@@ -621,8 +630,14 @@ function applyManualPrice(doc, price, adminId) {
     in: price.in !== undefined ? price.in : previous.in,
     out: price.out !== undefined ? price.out : previous.out,
     cachedIn: price.cachedIn !== undefined ? price.cachedIn : previous.cachedIn,
+    cacheWrite: price.cacheWrite !== undefined ? price.cacheWrite : previous.cacheWrite,
   };
-  if (next.in === previous.in && next.out === previous.out && next.cachedIn === previous.cachedIn) {
+  if (
+    next.in === previous.in &&
+    next.out === previous.out &&
+    next.cachedIn === previous.cachedIn &&
+    next.cacheWrite === previous.cacheWrite
+  ) {
     return false;
   }
   pushPriceHistory(doc, previous, {
@@ -637,7 +652,7 @@ function applyManualPrice(doc, price, adminId) {
 }
 
 function itemHasPrice(item) {
-  return [item.inPrice, item.outPrice, item.cachedInPrice].some(
+  return [item.inPrice, item.outPrice, item.cachedInPrice, item.cacheWritePrice].some(
     (value) => typeof value === 'number' && value >= 0 && value <= MAX_PRICE
   );
 }
@@ -722,9 +737,28 @@ async function applyProposalItems({ proposal, itemIds, admin, req, onDuplicate =
       ['in', item.inPrice],
       ['out', item.outPrice],
       ['cachedIn', item.cachedInPrice],
+      ['cacheWrite', item.cacheWritePrice],
     ]) {
       const value = usablePrice(incoming);
       if (value !== null) next[target] = value; // null in the proposal = "page didn't say"
+    }
+    // Last line of defence on the cache-write rate, checked against the price the
+    // model will ACTUALLY have after this apply.
+    //
+    // priceExtract's own guard compares the write price with the input price on the
+    // same row, so it is silently skipped whenever the page stated a write rate but
+    // no input rate — and then a mislabelled cache-READ figure lands on a model
+    // whose real input rate is ten times higher. Measured: a $0.50 write rate
+    // applied to claude-opus-5 (in $5.00) under-bills a 38k-token cache-creation
+    // turn by 12.5x, and because both cost engines agree on the corrupted registry
+    // nothing downstream can notice. A write is always dearer than input, so this
+    // compares against the effective new `in` rather than the row's own.
+    if (cacheWriteIsImplausible(next.cacheWrite, next.in)) {
+      proposal.warnings = [
+        ...(proposal.warnings || []),
+        `${item.modelSlug}: a cache-write price of $${next.cacheWrite} was not applied — it is below that model's input price of $${next.in}, and writing to a cache always costs more than plain input. It was almost certainly the cached-READ figure. Check the page.`,
+      ].slice(0, 20);
+      next.cacheWrite = previous.cacheWrite ?? null;
     }
     doc.price = next;
     doc.priceSource = 'fetched';
@@ -840,6 +874,11 @@ router.get(
             outputTokens: { $sum: { $ifNull: ['$usage.outputTokens', 0] } },
             // A subset of inputTokens, billed at price.cachedIn — see below.
             cachedInputTokens: { $sum: { $ifNull: ['$usage.cachedInputTokens', 0] } },
+            // Another subset, disjoint from the one above, billed at the HIGHER
+            // price.cacheWrite — see below.
+            cacheWriteTokens: { $sum: { $ifNull: ['$usage.cacheWriteTokens', 0] } },
+            imageInputTokens: { $sum: { $ifNull: ['$usage.imageInputTokens', 0] } },
+            imageTokensEstimated: { $max: { $ifNull: ['$usage.imageTokensEstimated', false] } },
           },
         },
       ]),
@@ -867,30 +906,26 @@ router.get(
     const byModel = usageRows.map((row) => {
       const model = getModel(row._id);
       const company = model ? getCompany(model.company) : null;
+      // Priced by the SAME function as every other view. This used to re-implement
+      // the three-way input split by hand, which is how a dashboard silently drifts
+      // away from the figures in the chat: the arithmetic lives in one tested place
+      // (usageReport.js#costOfCall) and this reads the answer.
+      const call = costOfCall(row._id, row, priceOf);
       const priced = Boolean(model?.price);
-      // Cache hits are a subset of inputTokens, so they are split OUT and billed at
-      // price.cachedIn (a tenth of price.in on most vendors). Pricing the whole
-      // input at the full rate is what made this dashboard overstate every long
-      // chat — on an 80%-cached turn, by ~58%.
-      const cachedTok = Math.min(row.cachedInputTokens || 0, row.inputTokens);
-      const fullTok = row.inputTokens - cachedTok;
-      const cachedRate =
-        priced && typeof model.price.cachedIn === 'number' ? model.price.cachedIn : model?.price?.in;
-      const costUsd = priced
-        ? (model.price.in * fullTok +
-            cachedRate * cachedTok +
-            model.price.out * row.outputTokens) /
-          1e6
-        : 0;
       return {
         modelId: row._id,
         name: model?.name || row._id,
         companyName: company?.name || model?.company || 'Unknown',
         messages: row.messages,
-        inputTokens: row.inputTokens,
-        cachedInputTokens: cachedTok,
-        outputTokens: row.outputTokens,
-        costUsd: round6(costUsd),
+        inputTokens: call.inputTokens,
+        cachedInputTokens: call.cachedInputTokens,
+        cacheWriteTokens: call.cacheWriteTokens,
+        imageInputTokens: call.imageInputTokens,
+        imageTokensEstimated: call.imageTokensEstimated,
+        outputTokens: call.outputTokens,
+        // costOfCall returns null for an unpriced model; this view has always shown
+        // 0 there and flags it separately via `priced`.
+        costUsd: call.costUsd ?? 0,
         priced,
       };
     });
@@ -1391,6 +1426,7 @@ router.post(
         in: price.in ?? null,
         out: price.out ?? null,
         cachedIn: price.cachedIn ?? null,
+        cacheWrite: price.cacheWrite ?? null,
       };
       // A price an admin typed is 'manual', never 'seed' — priceSource is what
       // tells the dashboard whether a number came from a human or a page.
@@ -2013,8 +2049,6 @@ router.post(
  * Anonymous traffic is included: a `session:<id>` owner spends the owner's money
  * exactly like a signed-in user does, and leaving it out would under-report.
  */
-const priceOf = (modelId) => getModel(modelId)?.price || null;
-
 /** Parses ?from/?to into a createdAt filter. Both optional, both inclusive-ish. */
 function dateWindow(query) {
   const range = {};
@@ -2042,6 +2076,9 @@ async function usageByOwner(match) {
           messages: { $sum: 1 },
           inputTokens: { $sum: { $ifNull: ['$usage.inputTokens', 0] } },
           cachedInputTokens: { $sum: { $ifNull: ['$usage.cachedInputTokens', 0] } },
+          cacheWriteTokens: { $sum: { $ifNull: ['$usage.cacheWriteTokens', 0] } },
+          imageInputTokens: { $sum: { $ifNull: ['$usage.imageInputTokens', 0] } },
+          imageTokensEstimated: { $max: { $ifNull: ['$usage.imageTokensEstimated', false] } },
           outputTokens: { $sum: { $ifNull: ['$usage.outputTokens', 0] } },
           reasoningTokens: { $sum: { $ifNull: ['$usage.reasoningTokens', 0] } },
           totalTokens: { $sum: { $ifNull: ['$usage.totalTokens', 0] } },
@@ -2058,6 +2095,9 @@ async function usageByOwner(match) {
           messages: { $sum: 1 },
           inputTokens: { $sum: { $ifNull: ['$visionUsage.inputTokens', 0] } },
           cachedInputTokens: { $sum: { $ifNull: ['$visionUsage.cachedInputTokens', 0] } },
+          cacheWriteTokens: { $sum: { $ifNull: ['$visionUsage.cacheWriteTokens', 0] } },
+          imageInputTokens: { $sum: { $ifNull: ['$visionUsage.imageInputTokens', 0] } },
+          imageTokensEstimated: { $max: { $ifNull: ['$visionUsage.imageTokensEstimated', false] } },
           outputTokens: { $sum: { $ifNull: ['$visionUsage.outputTokens', 0] } },
           reasoningTokens: { $sum: 0 },
           totalTokens: { $sum: { $ifNull: ['$visionUsage.totalTokens', 0] } },
@@ -2208,6 +2248,9 @@ router.get(
             messages: { $sum: 1 },
             inputTokens: { $sum: { $ifNull: ['$usage.inputTokens', 0] } },
             cachedInputTokens: { $sum: { $ifNull: ['$usage.cachedInputTokens', 0] } },
+            cacheWriteTokens: { $sum: { $ifNull: ['$usage.cacheWriteTokens', 0] } },
+            imageInputTokens: { $sum: { $ifNull: ['$usage.imageInputTokens', 0] } },
+            imageTokensEstimated: { $max: { $ifNull: ['$usage.imageTokensEstimated', false] } },
             outputTokens: { $sum: { $ifNull: ['$usage.outputTokens', 0] } },
             reasoningTokens: { $sum: { $ifNull: ['$usage.reasoningTokens', 0] } },
             totalTokens: { $sum: { $ifNull: ['$usage.totalTokens', 0] } },
@@ -2222,6 +2265,9 @@ router.get(
             messages: { $sum: 1 },
             inputTokens: { $sum: { $ifNull: ['$visionUsage.inputTokens', 0] } },
             cachedInputTokens: { $sum: { $ifNull: ['$visionUsage.cachedInputTokens', 0] } },
+            cacheWriteTokens: { $sum: { $ifNull: ['$visionUsage.cacheWriteTokens', 0] } },
+            imageInputTokens: { $sum: { $ifNull: ['$visionUsage.imageInputTokens', 0] } },
+            imageTokensEstimated: { $max: { $ifNull: ['$visionUsage.imageTokensEstimated', false] } },
             outputTokens: { $sum: { $ifNull: ['$visionUsage.outputTokens', 0] } },
             reasoningTokens: { $sum: 0 },
             totalTokens: { $sum: { $ifNull: ['$visionUsage.totalTokens', 0] } },
@@ -2345,6 +2391,12 @@ router.get(
         messages: rows.length,
         billedMessages: rows.filter((r) => r.chat).length,
         inputTokens: rows.reduce((s, r) => s + r.inputTokens, 0),
+        // The subsets of input. Omitted before, so the tiles above this table read
+        // 0 cached / 0 written no matter how much caching the chat actually did.
+        cachedInputTokens: rows.reduce((s, r) => s + (r.cachedInputTokens || 0), 0),
+        cacheWriteTokens: rows.reduce((s, r) => s + (r.cacheWriteTokens || 0), 0),
+        imageInputTokens: rows.reduce((s, r) => s + (r.imageInputTokens || 0), 0),
+        imageTokensEstimated: rows.some((r) => r.imageTokensEstimated),
         outputTokens: rows.reduce((s, r) => s + r.outputTokens, 0),
         reasoningTokens: rows.reduce((s, r) => s + r.reasoningTokens, 0),
         totalTokens: rows.reduce((s, r) => s + r.totalTokens, 0),

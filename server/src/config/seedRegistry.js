@@ -100,7 +100,9 @@ export const SEED_COMPANIES = [
     baseURL: 'https://api.deepseek.com',
     baseUrlEnv: 'DEEPSEEK_BASE_URL',
     requiresKey: true,
-    pricingUrl: 'https://api-docs.deepseek.com/quick_start/pricing',
+    // The trailing slash is load-bearing: without it the site serves only the
+    // navigation shell and Fetch Prices sees no table at all.
+    pricingUrl: 'https://api-docs.deepseek.com/quick_start/pricing/',
     docsUrl: 'https://api-docs.deepseek.com',
     color: '#4d6bfe',
   },
@@ -164,18 +166,18 @@ export const SEED_COMPANIES = [
 
 export const SEED_MODELS = [
   // --- OpenAI (GPT-5.6 family, verified against developers.openai.com 2026-08-04) ---
-  { id: 'gpt-5.6-sol', company: 'openai', name: 'GPT-5.6 Sol', apiModel: 'gpt-5.6-sol', tagline: 'Frontier model for complex professional work', price: { in: 5.0, out: 30.0 }, vision: true, pdf: true, contextWindow: 1_050_000, maxOutput: 128_000 },
-  { id: 'gpt-5.6-terra', company: 'openai', name: 'GPT-5.6 Terra', apiModel: 'gpt-5.6-terra', tagline: 'Balances intelligence and cost', price: { in: 2.0, out: 12.0 }, vision: true, pdf: true, contextWindow: 1_050_000, maxOutput: 128_000 },
-  { id: 'gpt-5.6-luna', company: 'openai', name: 'GPT-5.6 Luna', apiModel: 'gpt-5.6-luna', tagline: 'Optimized for cost-sensitive workloads', price: { in: 0.2, out: 1.2 }, vision: true, pdf: true, contextWindow: 1_050_000, maxOutput: 128_000 },
+  { id: 'gpt-5.6-sol', company: 'openai', name: 'GPT-5.6 Sol', apiModel: 'gpt-5.6-sol', tagline: 'Frontier model for complex professional work', price: { in: 5.0, out: 30.0, cacheWrite: 6.25 }, vision: true, pdf: true, contextWindow: 1_050_000, maxOutput: 128_000 },
+  { id: 'gpt-5.6-terra', company: 'openai', name: 'GPT-5.6 Terra', apiModel: 'gpt-5.6-terra', tagline: 'Balances intelligence and cost', price: { in: 2.0, out: 12.0, cacheWrite: 2.5 }, vision: true, pdf: true, contextWindow: 1_050_000, maxOutput: 128_000 },
+  { id: 'gpt-5.6-luna', company: 'openai', name: 'GPT-5.6 Luna', apiModel: 'gpt-5.6-luna', tagline: 'Optimized for cost-sensitive workloads', price: { in: 0.2, out: 1.2, cacheWrite: 0.25 }, vision: true, pdf: true, contextWindow: 1_050_000, maxOutput: 128_000 },
 
   // --- Anthropic (verified against platform.claude.com 2026-08-04) ---
   // Model ids from the 4.6 generation on are dateless but still pinned snapshots,
   // not evergreen pointers — Haiku 4.5 predates that, hence its dated id.
-  { id: 'claude-fable-5', company: 'anthropic', name: 'Claude Fable 5', apiModel: 'claude-fable-5', tagline: 'Next-generation intelligence for long-running agents', price: { in: 10.0, out: 50.0 }, vision: true, pdf: true, contextWindow: 1_000_000, maxOutput: 128_000 },
-  { id: 'claude-opus-5', company: 'anthropic', name: 'Claude Opus 5', apiModel: 'claude-opus-5', tagline: 'For complex agentic coding and enterprise work', price: { in: 5.0, out: 25.0 }, vision: true, pdf: true, contextWindow: 1_000_000, maxOutput: 128_000 },
+  { id: 'claude-fable-5', company: 'anthropic', name: 'Claude Fable 5', apiModel: 'claude-fable-5', tagline: 'Next-generation intelligence for long-running agents', price: { in: 10.0, out: 50.0, cacheWrite: 12.5 }, vision: true, pdf: true, contextWindow: 1_000_000, maxOutput: 128_000 },
+  { id: 'claude-opus-5', company: 'anthropic', name: 'Claude Opus 5', apiModel: 'claude-opus-5', tagline: 'For complex agentic coding and enterprise work', price: { in: 5.0, out: 25.0, cacheWrite: 6.25 }, vision: true, pdf: true, contextWindow: 1_000_000, maxOutput: 128_000 },
   // Introductory pricing of $2/$10 runs to 2026-08-31; the standard rate is $3/$15.
-  { id: 'claude-sonnet-5', company: 'anthropic', name: 'Claude Sonnet 5', apiModel: 'claude-sonnet-5', tagline: 'Best combination of speed and intelligence', price: { in: 2.0, out: 10.0 }, vision: true, pdf: true, contextWindow: 1_000_000, maxOutput: 128_000, notes: 'Introductory pricing $2/$10 per 1M tokens until 2026-08-31, then $3/$15. Update the price on 1 September.' },
-  { id: 'claude-haiku-4.5', company: 'anthropic', name: 'Claude Haiku 4.5', apiModel: 'claude-haiku-4-5-20251001', tagline: 'Fastest model with near-frontier intelligence', price: { in: 1.0, out: 5.0 }, vision: true, pdf: true, contextWindow: 200_000, maxOutput: 64_000 },
+  { id: 'claude-sonnet-5', company: 'anthropic', name: 'Claude Sonnet 5', apiModel: 'claude-sonnet-5', tagline: 'Best combination of speed and intelligence', price: { in: 2.0, out: 10.0, cacheWrite: 2.5 }, vision: true, pdf: true, contextWindow: 1_000_000, maxOutput: 128_000, notes: 'Introductory pricing $2/$10 per 1M tokens until 2026-08-31, then $3/$15 (cacheWrite steps $2.50 -> $3.75 with it). Update the price on 1 September.' },
+  { id: 'claude-haiku-4.5', company: 'anthropic', name: 'Claude Haiku 4.5', apiModel: 'claude-haiku-4-5-20251001', tagline: 'Fastest model with near-frontier intelligence', price: { in: 1.0, out: 5.0, cacheWrite: 1.25 }, vision: true, pdf: true, contextWindow: 200_000, maxOutput: 64_000 },
 
   // --- Google ---
   // Gemini 2.x is gone: 2.5-flash 404s ("no longer available to new users") and
@@ -223,7 +225,7 @@ export const SEED_MODELS = [
   { id: 'glm-4.6v-flash', company: 'zai', name: 'GLM-4.6V-Flash', apiModel: 'glm-4.6v-flash', tagline: 'Free vision model', price: { in: 0, out: 0 }, vision: true, pdf: false, contextWindow: 64_000, maxOutput: 16_384 },
 
   // --- Qwen (Alibaba DashScope, verified against qwencloud.com 2026-08-04) ---
-  { id: 'qwen3.8-max', company: 'qwen', name: 'Qwen3.8-Max', apiModel: 'qwen3.8-max', tagline: 'Flagship, 1M context, multimodal', price: { in: 2.0, out: 6.0, cachedIn: 0.25 }, vision: true, pdf: false, contextWindow: 1_000_000, maxOutput: 131_072, pricingUrl: 'https://www.qwencloud.com/models/qwen3.8-max.md', notes: 'Accepts image and video input. Cache rates from the model page: implicit read $0.25, explicit creation $2.50, explicit read $0.17 per 1M tokens (only the implicit read rate is stored in cachedIn).' },
+  { id: 'qwen3.8-max', company: 'qwen', name: 'Qwen3.8-Max', apiModel: 'qwen3.8-max', tagline: 'Flagship, 1M context, multimodal', price: { in: 2.0, out: 6.0, cachedIn: 0.25 }, vision: true, pdf: false, contextWindow: 1_000_000, maxOutput: 131_072, pricingUrl: 'https://www.qwencloud.com/models/qwen3.8-max.md', notes: 'Accepts image and video input. Cache rates from the model page: implicit read $0.25, explicit creation $2.50, explicit read $0.17 per 1M tokens (only the implicit read rate is stored in cachedIn). cacheWrite is deliberately null: the $2.50 creation fee applies to EXPLICIT caching only, and this app uses the implicit path, which has no write fee and reports no write count.' },
 
   // --- Demo (works without any API key, streams a sample artifact) ---
   { id: 'demo-artist', company: 'demo', name: 'Demo Artist', apiModel: 'demo-artist', tagline: 'Offline demo with live artifact', price: { in: 0, out: 0 }, vision: false, pdf: false, contextWindow: null, maxOutput: null },

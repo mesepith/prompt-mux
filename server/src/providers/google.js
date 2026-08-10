@@ -51,6 +51,22 @@ async function* withIdleTimeout(iterator, timeoutMs, label) {
   }
 }
 
+/**
+ * Tokens Gemini attributes to one modality of the prompt.
+ *
+ * `promptTokensDetails` is a list of `{ modality, tokenCount }` — the only
+ * per-modality breakdown any provider here returns. The enum is a string on the
+ * REST shape and can be a number on some SDK paths, so match loosely rather than
+ * assuming one.
+ */
+function modalityTokens(details, want) {
+  if (!Array.isArray(details)) return 0;
+  const total = details
+    .filter((d) => String(d?.modality ?? '').toUpperCase() === want)
+    .reduce((n, d) => n + (Number(d?.tokenCount) || 0), 0);
+  return total > 0 ? Math.round(total) : 0;
+}
+
 export async function streamChat({ apiKey, apiModel, messages, system, signal, onToken, maxTokens }) {
   const genAI = new GoogleGenerativeAI(apiKey);
   const model = genAI.getGenerativeModel({
@@ -86,6 +102,12 @@ export async function streamChat({ apiKey, apiModel, messages, system, signal, o
         // Gemini caches implicitly on recent models and reports the hit here.
         // promptTokenCount already includes it, so this is a subset, not an extra.
         cachedInputTokens: meta.cachedContentTokenCount ?? 0,
+        // Gemini is the ONLY provider this app talks to that says how much of a
+        // prompt was image. Everyone else folds image tokens into the prompt
+        // total with no breakdown, so an uploaded screenshot silently costs
+        // hundreds-to-thousands of input tokens with nothing to point at.
+        // A subset of promptTokenCount, like the cache figure.
+        imageInputTokens: modalityTokens(meta.promptTokensDetails, 'IMAGE'),
       };
     }
     const text = chunk.text();

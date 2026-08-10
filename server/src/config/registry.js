@@ -75,6 +75,9 @@ function toPublicModel(doc) {
             in: rawIn,
             out: rawOut,
             ...(typeof doc.price?.cachedIn === 'number' ? { cachedIn: doc.price.cachedIn } : {}),
+            ...(typeof doc.price?.cacheWrite === 'number'
+              ? { cacheWrite: doc.price.cacheWrite }
+              : {}),
           },
         }
       : {}),
@@ -185,7 +188,12 @@ export async function seedRegistry() {
     price: {
       in: m.price?.in ?? null,
       out: m.price?.out ?? null,
-      cachedIn: null,
+      // Read from the seed row, not hardcoded null. These were being dropped: the
+      // seed file has carried real cached-input rates for the Kimi and Qwen models
+      // all along and none of them ever reached the database, so every cache hit on
+      // those models was billed at the full input price on a fresh install.
+      cachedIn: m.price?.cachedIn ?? null,
+      cacheWrite: m.price?.cacheWrite ?? null,
     },
     currency: 'USD',
     priceSource: 'seed',

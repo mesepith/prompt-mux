@@ -1,5 +1,5 @@
 import OpenAI from 'openai';
-import { cachedFromOpenAIUsage } from '../lib/cachedTokens.js';
+import { cacheWriteFromOpenAIUsage, cachedFromOpenAIUsage } from '../lib/cachedTokens.js';
 
 /**
  * Unified streaming interface. All providers implement:
@@ -54,6 +54,10 @@ export async function streamChat({ apiKey, baseURL, apiModel, messages, system, 
         // cache long prefixes automatically — without reading this back the app
         // bills already-cached tokens at full price and overstates every long chat.
         cachedInputTokens: cachedFromOpenAIUsage(chunk.usage),
+        // Also a subset, and disjoint from the one above: the tokens this call put
+        // INTO the cache. Filling the cache can cost more than plain input, so
+        // ignoring it understates exactly the turns that start a long conversation.
+        cacheWriteTokens: cacheWriteFromOpenAIUsage(chunk.usage),
       };
     }
     const delta = chunk.choices?.[0]?.delta?.content || '';

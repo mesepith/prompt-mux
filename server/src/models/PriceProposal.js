@@ -24,6 +24,7 @@ const proposalItemSchema = new mongoose.Schema(
     inPrice: { type: Number, default: null },
     outPrice: { type: Number, default: null },
     cachedInPrice: { type: Number, default: null },
+    cacheWritePrice: { type: Number, default: null },
 
     // Registry snapshot at fetch time, so the diff survives later edits.
     currentIn: { type: Number, default: null },

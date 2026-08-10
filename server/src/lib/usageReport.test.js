@@ -21,6 +21,12 @@ const PRICES = {
   free: { in: 0, out: 0 },
   half: { in: 1 },
   stringly: { in: '1', out: '2' },
+  // A model that publishes both cache rates. Writes are a PREMIUM (1.25x in),
+  // reads a discount (0.1x in) — the two run in opposite directions, which is the
+  // easiest thing to get backwards.
+  cached: { in: 3, out: 15, cachedIn: 0.3, cacheWrite: 3.75 },
+  // Publishes a read rate but no write rate, to pin the fallback.
+  readonly: { in: 3, out: 15, cachedIn: 0.3 },
 };
 const priceOf = (modelId) => PRICES[modelId] || null;
 
@@ -409,4 +415,114 @@ test('parseOwnerKey rejects anything it did not write', () => {
   for (const junk of ['', null, undefined, 'legacy:1', 'admin', 'user', 'users:1', 'session', 42, {}]) {
     assert.equal(parseOwnerKey(junk), null, `parseOwnerKey(${JSON.stringify(junk)})`);
   }
+});
+
+/* ------------------------------------------------------- cache-write pricing */
+
+test('a cache write is billed at its own premium rate', () => {
+  const call = costOfCall('cached', { inputTokens: 10_000, cacheWriteTokens: 9_000, outputTokens: 0 }, priceOf);
+  assert.equal(call.costUsd, round6((1_000 * 3 + 9_000 * 3.75) / 1e6));
+  assert.equal(call.cacheWriteTokens, 9_000);
+});
+
+test('writing the cache costs MORE than the same prompt without caching', () => {
+  const plain = costOfCall('cached', { inputTokens: 10_000, outputTokens: 0 }, priceOf);
+  const writing = costOfCall('cached', { inputTokens: 10_000, cacheWriteTokens: 10_000, outputTokens: 0 }, priceOf);
+  assert.ok(writing.costUsd > plain.costUsd, 'a premium, not a discount');
+});
+
+test('a cache write is never accidentally routed through the cached-READ rate', () => {
+  const writing = costOfCall('cached', { inputTokens: 10_000, cacheWriteTokens: 10_000, outputTokens: 0 }, priceOf);
+  const reading = costOfCall('cached', { inputTokens: 10_000, cachedInputTokens: 10_000, outputTokens: 0 }, priceOf);
+  assert.ok(writing.costUsd > reading.costUsd);
+  assert.equal(reading.costUsd, round6((10_000 * 0.3) / 1e6));
+});
+
+test('no published write rate bills writes at the input rate — not null, NaN, 0 or the cached rate', () => {
+  const call = costOfCall('readonly', { inputTokens: 10_000, cacheWriteTokens: 10_000, outputTokens: 0 }, priceOf);
+  assert.equal(call.costUsd, round6((10_000 * 3) / 1e6));
+  assert.ok(call.costUsd !== null && Number.isFinite(call.costUsd) && call.costUsd !== 0);
+  assert.notEqual(call.costUsd, round6((10_000 * 0.3) / 1e6));
+  assert.equal(call.priced, true, 'a missing write rate must not make a model unpriced');
+});
+
+test('reads and writes together partition the input exactly once', () => {
+  const call = costOfCall(
+    'cached',
+    { inputTokens: 10_000, cachedInputTokens: 6_000, cacheWriteTokens: 3_000, outputTokens: 0 },
+    priceOf
+  );
+  assert.equal(call.costUsd, round6((1_000 * 3 + 6_000 * 0.3 + 3_000 * 3.75) / 1e6));
+});
+
+test('an over-report of both subsets cannot produce a negative bill', () => {
+  const call = costOfCall(
+    'cached',
+    { inputTokens: 100, cachedInputTokens: 80, cacheWriteTokens: 999, outputTokens: 0 },
+    priceOf
+  );
+  assert.ok(call.costUsd >= 0);
+  assert.equal(call.cachedInputTokens + call.cacheWriteTokens, 100);
+});
+
+test('rollUp and messageBreakdown surface the write bucket', () => {
+  const rolled = rollUp([{ modelId: 'cached', messages: 1, inputTokens: 100, cacheWriteTokens: 40, outputTokens: 0 }], priceOf);
+  assert.equal(rolled.cacheWriteTokens, 40);
+
+  const broken = messageBreakdown(
+    { modelId: 'cached', usage: { inputTokens: 100, cacheWriteTokens: 40, outputTokens: 0 } },
+    priceOf
+  );
+  assert.equal(broken.cacheWriteTokens, 40);
+});
+
+test('image tokens are reported through the report but never billed', () => {
+  const withImage = costOfCall('a', { inputTokens: 1000, imageInputTokens: 800, outputTokens: 0 }, priceOf);
+  const without = costOfCall('a', { inputTokens: 1000, outputTokens: 0 }, priceOf);
+  assert.equal(withImage.imageInputTokens, 800);
+  assert.equal(withImage.costUsd, without.costUsd, 'an image is already inside inputTokens');
+});
+
+test('an image figure larger than the prompt is clamped rather than reported as-is', () => {
+  const call = costOfCall('a', { inputTokens: 100, imageInputTokens: 9999, outputTokens: 0 }, priceOf);
+  assert.equal(call.imageInputTokens, 100);
+});
+
+test('a message estimated on either leg is reported as estimated overall', () => {
+  const broken = messageBreakdown(
+    {
+      modelId: 'a',
+      usage: { inputTokens: 10, outputTokens: 1 },
+      visionUsage: { modelId: 'b', inputTokens: 500, imageInputTokens: 400, imageTokensEstimated: true, outputTokens: 5 },
+    },
+    priceOf
+  );
+  assert.equal(broken.imageInputTokens, 400);
+  assert.equal(broken.imageTokensEstimated, true);
+});
+
+test('rollUp carries the estimated flag, so a rollup cannot pass a guess off as measured', () => {
+  const estimated = rollUp(
+    [{ modelId: 'a', messages: 1, inputTokens: 2000, imageInputTokens: 1229, imageTokensEstimated: true, outputTokens: 10 }],
+    priceOf
+  );
+  assert.equal(estimated.imageInputTokens, 1229);
+  assert.equal(estimated.imageTokensEstimated, true);
+
+  const reported = rollUp(
+    [{ modelId: 'a', messages: 1, inputTokens: 2000, imageInputTokens: 1089, outputTokens: 10 }],
+    priceOf
+  );
+  assert.equal(reported.imageTokensEstimated, false, 'false, not undefined — undefined renders as measured');
+});
+
+test('a rollup mixing an estimated model with a reported one reads as estimated', () => {
+  const mixed = rollUp(
+    [
+      { modelId: 'a', messages: 1, inputTokens: 100, imageInputTokens: 50, imageTokensEstimated: true, outputTokens: 1 },
+      { modelId: 'b', messages: 1, inputTokens: 100, imageInputTokens: 50, outputTokens: 1 },
+    ],
+    priceOf
+  );
+  assert.equal(mixed.imageTokensEstimated, true, 'a total is only as measured as its least measured part');
 });

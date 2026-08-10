@@ -27,7 +27,7 @@ import { formatContext, formatPrice, fullDate, timeAgo } from '../lib/format.js'
  * an unpriced model is called out rather than quietly rendered as $0.
  */
 
-const COLUMNS = 10;
+const COLUMNS = 12;
 
 /**
  * The API refuses to delete a model that messages still reference (409
@@ -255,6 +255,9 @@ export default function ModelsPanel() {
                 <Th align="right" title="Price for input the provider served from its prompt cache. Empty means cache hits are billed at the full input price, which overstates long chats.">
                   Cached in $/1M
                 </Th>
+                <Th align="right" title="Price for input written INTO the provider's prompt cache — a premium over the input price, not a discount. Empty means cache writes are billed at the plain input rate, which understates long chats.">
+                  Cache write $/1M
+                </Th>
                 <Th align="right">Output $/1M</Th>
                 <Th align="right">Context</Th>
                 <Th>Caps</Th>
@@ -335,6 +338,22 @@ export default function ModelsPanel() {
                             }
                           >
                             {typeof price.cachedIn === 'number' ? formatPrice(price.cachedIn) : 'not set'}
+                          </Td>
+                          {/* The other half of caching, and the one that costs
+                              MORE. Amber rather than emerald for that reason. */}
+                          <Td
+                            align="right"
+                            className={clsx(
+                              'tabular-nums',
+                              typeof price.cacheWrite === 'number' ? 'text-amber-300/90' : 'text-zinc-600'
+                            )}
+                            title={
+                              typeof price.cacheWrite === 'number'
+                                ? `Filling the cache costs ${((price.cacheWrite || 0) / (price.in || 1)).toFixed(2)}x the fresh input price`
+                                : 'Not set — cache writes are billed at the plain input price, so long chats are quoted slightly UNDER what they cost. Fetch Prices can usually find it, or set it in Edit.'
+                            }
+                          >
+                            {typeof price.cacheWrite === 'number' ? formatPrice(price.cacheWrite) : 'not set'}
                           </Td>
                           <Td align="right" className="tabular-nums text-zinc-200">
                             {formatPrice(price.out)}
