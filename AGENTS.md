@@ -5,8 +5,9 @@ Context for coding agents working in this repo.
 ## What this is
 
 Multi-provider AI chat app (React + Express + MongoDB). Users chat with models from
-OpenAI / Anthropic / Google / Moonshot / DeepSeek / Mistral / Z.ai (GLM), can switch models
-mid-conversation, and get Claude-Artifacts-style live HTML/SVG previews in a side panel.
+OpenAI / Anthropic / Google / Moonshot / DeepSeek / Mistral / Z.ai (GLM) / Qwen, plus anything
+reached through the OpenRouter gateway, can switch models mid-conversation, and get
+Claude-Artifacts-style live HTML/SVG previews in a side panel.
 Admins manage the companies, models, prices and API keys from a dashboard served at a
 private URL (never `/admin` — see the routing rules below).
 
@@ -54,6 +55,20 @@ private URL (never `/admin` — see the routing rules below).
   Keys and base URLs must come from `resolveApiKey()` / `resolveBaseURL()` (DB value
   first, env var as the fallback) — reading `process.env.OPENAI_API_KEY` directly silently
   ignores the key an admin just typed in.
+  - **A gateway company (OpenRouter) resells other companies' models, so its model slugs
+    carry the gateway as a prefix** — `openrouter-qwen3.8-27b`, not `qwen3.8-27b`.
+    `LlmModel.slug` is globally unique, so the day someone adds Claude or GPT *via*
+    OpenRouter an unprefixed slug collides with the direct row that already owns it, and
+    the insert fails (or worse, the two get confused). `apiModel` stays the vendor's own
+    id (`qwen/qwen3.8-27b`) because that is what goes on the wire.
+  - **A gateway's price is a floor, not a rate.** OpenRouter routes each request to one of
+    several upstream providers that post *different* prices for the same model id — for
+    `qwen/qwen3.8-27b`, $0.40–$0.55 in and $3.00–$3.40 out across seven of them. The seeded
+    price is the headline (cheapest) one, which is also what *Fetch prices* re-reads off the
+    model page, so the cost shown under a message can understate by tens of percent. That is
+    recorded in the model's `notes` rather than fixed: the app has no concept of a price that
+    varies per request, and pinning one provider means sending OpenRouter's `provider.order`
+    body field, which the openai adapter does not do.
 - **Provider keys are encrypted at rest** — AES-256-GCM in `server/src/lib/secrets.js`,
   stored on `Provider.apiKeyEncrypted` (`select: false`; only `apiKeyLast4` is ever shown
   back to an admin). Without that, a Mongo dump, a backup or a stray `db.providers.find()`
@@ -224,6 +239,16 @@ private URL (never `/admin` — see the routing rules below).
     `inputTokens` always means the whole prompt. Any downstream site that adds a
     `written * cacheWrite` term without also subtracting `written` from the fresh bucket
     charges those tokens twice.
+  - **The two vendors cache on different turns, so don't read one's pattern as the other's
+    bug.** OpenAI-compatible vendors cache implicitly: turn 1 writes, turn 2 reads. Anthropic
+    caches only where `cacheBoundary` puts an explicit breakpoint, and that is placed at
+    `providerMessages.length - 2` and only once there are at least 3 messages — so a first
+    turn writes nothing, turn 2 writes the prefix, and turn 3 is the first to read it.
+    Measured over four turns on Haiku 4.5: `0 / 61,134 written / 61,134 read / 61,172 read`.
+    A first turn on Anthropic therefore always pays full price for its whole prompt, which
+    on a long opening message is the most expensive turn in the chat — placing a breakpoint
+    there too measured 40% cheaper over two turns, at the cost of 25% more on a chat that
+    ends after one. Left as-is deliberately; change it only with that trade-off in mind.
   - **Image tokens are reported, never billed.** A provider tokenizes an image into
     ordinary input tokens, so `imageInputTokens` is a subset of `inputTokens` that must
     keep `subtotal: null` in any breakdown. Only Google reports the figure; for everyone
@@ -237,7 +262,9 @@ private URL (never `/admin` — see the routing rules below).
     3,035 on Kimi and 3,080 on Mistral. Each formula in `imageTokens.js` was fitted to live
     measurements which are kept beside it in `IMAGE_TOKEN_FIXTURES` and asserted by its
     test — change a formula and you must face the measurements. A vendor that has never
-    been measured (Qwen) gets **no** estimate rather than a borrowed one.
+    been measured (Qwen) gets **no** estimate rather than a borrowed one, and a gateway
+    (OpenRouter) can never get one at all: the encoder is whichever upstream provider it
+    routed to that request.
 - **Every message write records both its owner and its client IP.** Neither can be
   reconstructed afterwards, so getting them wrong at write time is unrecoverable.
   - **The owner comes from the conversation, the IP from the request.**

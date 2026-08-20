@@ -151,6 +151,29 @@ export const SEED_COMPANIES = [
     color: '#a855f7',
   },
   {
+    id: 'openrouter',
+    name: 'OpenRouter',
+    // Same call as Qwen above: a company added after the dashboard existed keeps its key
+    // in the dashboard (encrypted), not in .env. Set OPENROUTER_API_KEY and add it here
+    // if you would rather use the environment.
+    envKey: null,
+    adapter: 'openai',
+    baseURL: 'https://openrouter.ai/api/v1',
+    baseUrlEnv: 'OPENROUTER_BASE_URL',
+    requiresKey: true,
+    // OpenRouter is a GATEWAY, not a vendor: it resells hundreds of models from other
+    // companies behind one OpenAI-compatible endpoint. Two consequences for this registry.
+    // There is no company pricing page worth fetching — each model's own page carries its
+    // rates, like Kimi and Qwen — and one model id is served by SEVERAL upstream providers
+    // at DIFFERENT prices, so a seeded price is the headline rate, not a guarantee. See
+    // the model note below.
+    pricingUrl: null,
+    docsUrl: 'https://openrouter.ai/docs/quickstart',
+    // Chosen for contrast in the model picker rather than fidelity: openrouter.ai is
+    // monochrome slate, and grey is already Demo's.
+    color: '#ec4899',
+  },
+  {
     id: 'demo',
     name: 'Demo (no key needed)',
     envKey: null,
@@ -226,6 +249,12 @@ export const SEED_MODELS = [
 
   // --- Qwen (Alibaba DashScope, verified against qwencloud.com 2026-08-04) ---
   { id: 'qwen3.8-max', company: 'qwen', name: 'Qwen3.8-Max', apiModel: 'qwen3.8-max', tagline: 'Flagship, 1M context, multimodal', price: { in: 2.0, out: 6.0, cachedIn: 0.25 }, vision: true, pdf: false, contextWindow: 1_000_000, maxOutput: 131_072, pricingUrl: 'https://www.qwencloud.com/models/qwen3.8-max.md', notes: 'Accepts image and video input. Cache rates from the model page: implicit read $0.25, explicit creation $2.50, explicit read $0.17 per 1M tokens (only the implicit read rate is stored in cachedIn). cacheWrite is deliberately null: the $2.50 creation fee applies to EXPLICIT caching only, and this app uses the implicit path, which has no write fee and reports no write count.' },
+
+  // --- OpenRouter (gateway; verified against the model page and /api/v1/models 2026-08-20) ---
+  // Slugs here are prefixed with the gateway on purpose. OpenRouter resells other
+  // companies' models, so an unprefixed `claude-opus-5` row would collide with the
+  // Anthropic one that already owns that slug — and `slug` is globally unique.
+  { id: 'openrouter-qwen3.8-27b', company: 'openrouter', name: 'Qwen3.8 27B', apiModel: 'qwen/qwen3.8-27b', tagline: 'Open-weight vision-language, thinking optional', price: { in: 0.4, out: 3.0, cachedIn: 0.04 }, vision: true, pdf: false, contextWindow: 262_144, maxOutput: 65_536, pricingUrl: 'https://openrouter.ai/qwen/qwen3.8-27b', notes: 'PRICE IS A FLOOR, NOT A RATE. Seven providers serve qwen/qwen3.8-27b at $0.40-$0.55 in / $3.00-$3.40 out, and OpenRouter picks one per request, so the cost shown can understate by up to ~37%. Seeded from the page headline, which is the cheapest endpoint (Chutes, $0.40/$3.00, cache read $0.04); GET /api/v1/models reports the modal $0.45/$3.20/$0.05. cacheWrite is null because only Alibaba posts one ($0.6875) and two of the seven offer no cache read at all. contextWindow/maxOutput are that same headline endpoint\'s 262k/65k — the model itself is 1M, but only Alibaba serves it. Pin a provider (body field provider.order, which this app does not send) if an exact price matters.' },
 
   // --- Demo (works without any API key, streams a sample artifact) ---
   { id: 'demo-artist', company: 'demo', name: 'Demo Artist', apiModel: 'demo-artist', tagline: 'Offline demo with live artifact', price: { in: 0, out: 0 }, vision: false, pdf: false, contextWindow: null, maxOutput: null },

@@ -12,16 +12,20 @@
  * shows a reported figure plainly and an estimated one with a "≈". Guessing quietly
  * would be worse than not showing it at all.
  *
- * The OpenAI formula here is not from the docs: it was fitted to 13 measurements
- * taken against the live API (see IMAGE_TOKEN_FIXTURES) and reproduces all 13
- * exactly. The Anthropic one IS from the docs and is NOT verified — their key was
- * out of credit when this was written, so it carries a lower confidence flag.
+ * None of these formulas comes from a vendor's documentation. Each was fitted to
+ * measurements taken against the live API and reproduces every one of them exactly;
+ * the measurements are kept in IMAGE_TOKEN_FIXTURES so a future change to a formula
+ * has to face the same evidence. Anthropic's published `width*height/750` rule was
+ * measured to be 115% wrong on large images and is deliberately NOT used.
  */
 
 /** Long edge Anthropic scales down to before tokenizing. */
 const ANTHROPIC_MAX_EDGE = 1568;
-/** Divisor in Anthropic's documented width*height/750 rule. */
-const ANTHROPIC_PIXELS_PER_TOKEN = 750;
+/** And a total-pixel ceiling, which is the one that usually binds: a 39x39 grid. */
+const ANTHROPIC_CELL = 28;
+const ANTHROPIC_MAX_PIXELS = (39 * ANTHROPIC_CELL) ** 2; // 1,192,464
+/** Fixed per-image overhead, identical on Haiku 4.5 and Sonnet 5. */
+const ANTHROPIC_OVERHEAD = 3;
 /** OpenAI patch models cut the image into 32x32 patches. */
 const OPENAI_PATCH = 32;
 /** Multiplier applied to patch count, and the flat cap that overtakes it. */
@@ -206,14 +210,37 @@ export function moonshotImageTokens(width, height, modelSlug = '') {
 }
 
 /**
- * Anthropic's documented rule: shrink so the long edge is <= 1568, then
- * width*height/750. UNVERIFIED — see the file header.
+ * Anthropic: a 28px grid plus a fixed overhead of 3, after TWO independent
+ * downscales — whichever binds harder.
+ *
+ * The documented `width*height/750` rule is not what the API bills. Measured, it is
+ * 50% low on a small image and **115% high** on anything past about 1.2 megapixels,
+ * because the real ceiling is a total-pixel budget far below the documented 1568px
+ * long edge: every square image from 1092px upwards plateaus at exactly 1,524
+ * tokens.
+ *
+ * Both clamps are needed, and one measurement proves it. A 3000x400 strip is only
+ * 1.2 MP, so the pixel budget barely touches it, yet it measured 451 tokens where
+ * the pixel budget alone predicts 1,608 — the long edge is what binds there. A
+ * 2400x1200 image is the mirror case, where the pixel budget binds and the long
+ * edge does not. Taking the smaller of the two scales reproduces all 14
+ * measurements exactly (see IMAGE_TOKEN_FIXTURES.anthropic).
+ *
+ * Rounding to whole pixels before dividing is load-bearing rather than cosmetic:
+ * scaling 1120px lands on 1092.06, and one ceil later that is a 40x40 grid instead
+ * of 39x39 — 79 tokens of pure floating-point error.
  */
 export function anthropicImageTokens(width, height) {
-  const scale = Math.min(1, ANTHROPIC_MAX_EDGE / Math.max(width, height));
-  const w = Math.round(width * scale);
-  const h = Math.round(height * scale);
-  return Math.ceil((w * h) / ANTHROPIC_PIXELS_PER_TOKEN);
+  const pixels = width * height;
+  if (!(pixels > 0)) return ANTHROPIC_OVERHEAD;
+  const scale = Math.min(
+    1,
+    ANTHROPIC_MAX_EDGE / Math.max(width, height),
+    Math.sqrt(ANTHROPIC_MAX_PIXELS / pixels)
+  );
+  const cols = Math.ceil(Math.round(width * scale) / ANTHROPIC_CELL);
+  const rows = Math.ceil(Math.round(height * scale) / ANTHROPIC_CELL);
+  return cols * rows + ANTHROPIC_OVERHEAD;
 }
 
 /**
@@ -227,10 +254,13 @@ export function anthropicImageTokens(width, height) {
  * it by about 15%, and the gap widens with image size.
  *
  * Absent on purpose:
- *   google — reports the real figure, and an estimate must never overwrite a
- *            measurement.
- *   qwen   — never measured (the account is blocked on both endpoints), so it
- *            gets no estimate rather than a borrowed one.
+ *   google     — reports the real figure, and an estimate must never overwrite a
+ *                measurement.
+ *   qwen       — never measured (the account is blocked on both endpoints), so it
+ *                gets no estimate rather than a borrowed one.
+ *   openrouter — a gateway, so one model id is served by whichever upstream provider
+ *                it routes to. There is no single vision encoder to fit a formula to,
+ *                and this one can never be filled in by measuring harder.
  */
 const ESTIMATORS = {
   openai: openaiImageTokens,
@@ -322,6 +352,26 @@ export const IMAGE_TOKEN_FIXTURES = {
     [1024, 1024, 1379],
     [1536, 1536, 3035],
     [1024, 512, 712],
+  ],
+  // claude-haiku-4.5, cross-checked against claude-sonnet-5 at 512 and 1024 (both
+  // identical, so this is vendor-wide). The last three rows are the ones that pin
+  // the two clamps apart: 3000x400 is long-edge-bound, 2400x1200 is pixel-bound,
+  // and 1120x1120 only lands on 1524 if the scaled size is rounded to whole pixels.
+  anthropic: [
+    [64, 64, 12],
+    [256, 256, 103],
+    [512, 512, 364],
+    [1024, 1024, 1372],
+    [1024, 512, 706],
+    [512, 1024, 706],
+    [1092, 1092, 1524],
+    [1120, 1120, 1524],
+    [1400, 1400, 1524],
+    [1568, 1568, 1524],
+    [2400, 2400, 1524],
+    [2400, 1200, 1571],
+    [1568, 784, 1571],
+    [3000, 400, 451],
   ],
   // kimi-k2.6, whose overhead is flat where K3's drifts.
   'moonshot/kimi-k2.6': [

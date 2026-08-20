@@ -810,8 +810,19 @@ router.post('/:id/messages', async (req, res, next) => {
       // vendor does it automatically); other adapters ignore the flag. Placed
       // before the newest message because that is the part that is byte-identical
       // next turn — which is where the 53% of re-sent input tokens goes.
-      if (providerMessages.length >= 3) {
-        providerMessages[providerMessages.length - 2].cacheBoundary = true;
+      //
+      // The FIRST turn gets one too, on its only message (clamped to index 0). It
+      // used to be skipped, so every Anthropic chat paid full price for its opening
+      // prompt and then paid the write premium on turn 2 instead — measured 40%
+      // more expensive across two turns than caching from the start.
+      //
+      // There is no penalty for asking on a short prompt: below the model's minimum
+      // cacheable length Anthropic IGNORES the marker and bills plain input, with no
+      // write premium (measured — 2,814 tokens on Haiku 4.5 was not cached, 4,514
+      // was). The only case that loses is a long opening prompt in a chat that ends
+      // after one turn, which pays 1.25x once instead of 1x.
+      if (providerMessages.length > 0) {
+        providerMessages[Math.max(0, providerMessages.length - 2)].cacheBoundary = true;
       }
 
       // Always the same string, whether or not this chat has an artifact — see the

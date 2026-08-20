@@ -1,15 +1,16 @@
 # PromptMux
 
 **One chat. Every model.** A full-stack AI chat platform that unifies multiple AI
-providers (OpenAI, Anthropic, Google, Moonshot AI, DeepSeek, Mistral, Z.ai/GLM) behind a single,
-polished interface — with mid-conversation model switching and Claude-Artifacts-style
-live previews.
+providers (OpenAI, Anthropic, Google, Moonshot AI, DeepSeek, Mistral, Z.ai/GLM, Qwen, and the
+OpenRouter gateway) behind a single, polished interface — with mid-conversation model switching
+and Claude-Artifacts-style live previews.
 
 ![stack](https://img.shields.io/badge/stack-React%2019%20%C2%B7%20Express%20%C2%B7%20MongoDB-6366f1)
 
 ## Features
 
-- **Multi-provider, multi-model** — GPT, Claude, Gemini, Kimi, DeepSeek, Mistral and GLM models
+- **Multi-provider, multi-model** — GPT, Claude, Gemini, Kimi, DeepSeek, Mistral, GLM and Qwen
+  models, plus anything OpenRouter serves
   in one place, driven by a single model registry you edit in the browser (no code changes,
   no redeploy — see **Admin dashboard** below).
 - **Admin dashboard** — a `/admin` area for the owner: add companies and models, set each
@@ -238,16 +239,25 @@ invisible to it:
 | Z.ai (GLM) | yes | `docs.z.ai/guides/overview/pricing` |
 | Mistral | yes | `mistral.ai/pricing/api/` |
 | Moonshot (Kimi) | yes — 3 pages in one click | `platform.kimi.ai/docs/pricing/chat-k3.md` and siblings |
+| OpenRouter | yes — one page per model | `openrouter.ai/<vendor>/<model>` (checked 2026-08-20) |
 
 Three things worth knowing if you point this at a different page. Several vendors publish a
 markdown twin of every docs page (just append `.md`), which is cleaner and cheaper to read
 than the rendered HTML — the seeded OpenAI, Anthropic and Kimi URLs use it. The marketing
 pricing page is usually the wrong target: `openai.com/api/pricing` returns 403 to anything
 that isn't a browser, while the docs page serves the same table happily. And when a vendor
-prices per model rather than on one page — Kimi does — the URLs go on the models themselves;
-the company's *Fetch prices* then reads each of those pages in turn, so this is no longer a
-row-by-row chore. The **Prices** button on a model's row is still there for re-reading a
-single page.
+prices per model rather than on one page — Kimi and OpenRouter do — the URLs go on the models
+themselves; the company's *Fetch prices* then reads each of those pages in turn, so this is no
+longer a row-by-row chore. The **Prices** button on a model's row is still there for re-reading
+a single page.
+
+**A gateway's price is a floor, not a rate.** OpenRouter sends each request to one of several
+upstream providers, and they post *different* prices for the same model: `qwen/qwen3.8-27b`
+runs $0.40–$0.55 per million input tokens depending on who serves it. The registry stores the
+headline rate — the cheapest one, which is what the model page shows and what *Fetch prices*
+reads back — so the cost under an OpenRouter message is a lower bound rather than an invoice.
+Each such model's **Notes** in the dashboard says so, and pinning one provider would mean
+sending OpenRouter's own routing field, which this app does not.
 
 ### Who spent what (Usage tab)
 

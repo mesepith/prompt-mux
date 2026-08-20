@@ -177,6 +177,7 @@ test('every vendor estimate reproduces the measurements it was fitted to', () =>
     ['zai', (w, h) => zaiImageTokens(w, h)],
     ['moonshot/kimi-k3', (w, h) => moonshotImageTokens(w, h, 'kimi-k3')],
     ['moonshot/kimi-k2.6', (w, h) => moonshotImageTokens(w, h, 'kimi-k2.6')],
+    ['anthropic', (w, h) => anthropicImageTokens(w, h)],
   ];
   let checked = 0;
   for (const [key, fn] of cases) {
@@ -185,7 +186,7 @@ test('every vendor estimate reproduces the measurements it was fitted to', () =>
       checked++;
     }
   }
-  assert.equal(checked, 43, 'every recorded measurement is exercised');
+  assert.equal(checked, 57, 'every recorded measurement is exercised');
 });
 
 test('the vendors are genuinely different, so one formula cannot serve them all', () => {
@@ -230,9 +231,32 @@ test('image token estimates rise with area', () => {
   assert.ok(anthropicImageTokens(512, 512) < anthropicImageTokens(1024, 1024));
 });
 
-test('Anthropic clamps the long edge before counting, so huge images plateau', () => {
-  // Both exceed the 1568 cap in one dimension and land on the same scaled size.
-  assert.equal(anthropicImageTokens(3136, 3136), anthropicImageTokens(6272, 6272));
+test('Anthropic plateaus at its measured ceiling, not the documented one', () => {
+  // Every square image from 1092px up bills the same 1,524 tokens. The published
+  // width*height/750 rule would charge 3,279 for a 1568px square — 115% too much.
+  for (const side of [1092, 1120, 1400, 1568, 2400, 6272]) {
+    assert.equal(anthropicImageTokens(side, side), 1524, `${side}px square`);
+  }
+});
+
+test('Anthropic applies BOTH clamps, whichever binds harder', () => {
+  // A 3000x400 strip is only 1.2 MP, so the pixel budget barely bites — the long
+  // edge is what limits it. Measured 451; the pixel budget alone predicts 1,608.
+  assert.equal(anthropicImageTokens(3000, 400), 451);
+  // The mirror case: 2400x1200 is well inside the long-edge limit after scaling,
+  // and the pixel budget is what binds. Measured 1,571.
+  assert.equal(anthropicImageTokens(2400, 1200), 1571);
+});
+
+test('Anthropic rounds to whole pixels before gridding', () => {
+  // 1120 * scale lands on 1092.06; one ceil later that is a 40x40 grid instead of
+  // 39x39, which is 79 tokens of floating-point error.
+  assert.equal(anthropicImageTokens(1120, 1120), anthropicImageTokens(1092, 1092));
+});
+
+test('a zero-sized image costs only the per-image overhead, and does not divide by zero', () => {
+  assert.equal(anthropicImageTokens(0, 0), 3);
+  assert.ok(Number.isFinite(anthropicImageTokens(0, 100)));
 });
 
 /* --------------------------------------------------------- the estimator */
@@ -249,6 +273,11 @@ test('estimateImageTokens sums across several attachments', () => {
 test('estimateImageTokens returns null for Google, which reports the real figure', () => {
   assert.equal(canEstimateImageTokens('google'), false);
   assert.equal(canEstimateImageTokens('qwen'), false, 'never measured, so never guessed');
+  assert.equal(
+    canEstimateImageTokens('openrouter'),
+    false,
+    'a gateway routes to a different vision encoder per request'
+  );
   assert.equal(estimateImageTokens([url(png(512, 512), 'image/png')], 'google'), null);
 });
 
