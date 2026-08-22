@@ -256,8 +256,9 @@ upstream providers, and they post *different* prices for the same model: `qwen/q
 runs $0.40–$0.55 per million input tokens depending on who serves it. The registry stores the
 headline rate — the cheapest one, which is what the model page shows and what *Fetch prices*
 reads back — so the cost under an OpenRouter message is a lower bound rather than an invoice.
-Each such model's **Notes** in the dashboard says so, and pinning one provider would mean
-sending OpenRouter's own routing field, which this app does not.
+Each such model's **Notes** in the dashboard says so. If you need one fixed price, pin a single
+upstream provider in the model's **Request options** field — that also pins its context window,
+which is how the 1M-context Qwen row works.
 
 ### Who spent what (Usage tab)
 

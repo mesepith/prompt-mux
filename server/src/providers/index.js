@@ -46,7 +46,18 @@ export async function streamChat({ model, messages, system, signal, onToken, max
 
   const apiKey = resolveApiKey(company);
   const baseURL = resolveBaseURL(company);
-  const common = { apiModel: model.apiModel, messages, system, signal, onToken, ...(maxTokens ? { maxTokens } : {}) };
+  // `extraBody` is the model row's own request-body passthrough (lib/requestOptions.js).
+  // Only the openai adapter honours it today — it is the one with gateways behind it —
+  // and the others ignore an unknown argument, so nothing breaks if a row carries one.
+  const common = {
+    apiModel: model.apiModel,
+    messages,
+    system,
+    signal,
+    onToken,
+    ...(maxTokens ? { maxTokens } : {}),
+    ...(model.requestOptions ? { extraBody: model.requestOptions } : {}),
+  };
 
   switch (company.adapter) {
     case 'openai':

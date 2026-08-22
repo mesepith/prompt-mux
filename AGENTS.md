@@ -67,8 +67,22 @@ private URL (never `/admin` — see the routing rules below).
     price is the headline (cheapest) one, which is also what *Fetch prices* re-reads off the
     model page, so the cost shown under a message can understate by tens of percent. That is
     recorded in the model's `notes` rather than fixed: the app has no concept of a price that
-    varies per request, and pinning one provider means sending OpenRouter's `provider.order`
-    body field, which the openai adapter does not do.
+    varies per request.
+  - **`LlmModel.requestOptions` is how a gateway option becomes data instead of code**
+    (`lib/requestOptions.js`). It is free-form JSON merged into the provider request body,
+    which is the only way to reach options that are not in the OpenAI wire format —
+    OpenRouter's `provider` routing block being the one that matters, because pinning an
+    upstream provider is the only way to ask for *its* context window. Measured 2026-08-21:
+    `qwen/qwen3.8-27b` unpinned answered from Venice at 256k, and pinned with
+    `{ provider: { only: ['Alibaba'] } }` answered from Alibaba at 1M;
+    `model: 'qwen/qwen3.8-27b@alibaba'` is a 400, so there is no way to do this through
+    `apiModel`. That is why a 1M variant is a second registry ROW, not a branch in the
+    adapter. Two rules hold it together. `providers/openai.js` spreads it **first** and
+    re-applies `model` / `messages` / `stream` / `stream_options` after, so a row can tune a
+    request but never hijack one — and `normalizeRequestOptions` refuses those four keys by
+    name anyway, because an edit that is silently ignored is worse than one that errors. And
+    it is sanitized on the way **into** the registry cache, not at call time, so a bad value
+    hand-written into Mongo degrades to `null` once instead of throwing mid-stream.
 - **Provider keys are encrypted at rest** — AES-256-GCM in `server/src/lib/secrets.js`,
   stored on `Provider.apiKeyEncrypted` (`select: false`; only `apiKeyLast4` is ever shown
   back to an admin). Without that, a Mongo dump, a backup or a stray `db.providers.find()`

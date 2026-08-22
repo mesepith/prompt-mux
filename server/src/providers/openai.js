@@ -1,5 +1,6 @@
 import OpenAI from 'openai';
 import { cacheWriteFromOpenAIUsage, cachedFromOpenAIUsage } from '../lib/cachedTokens.js';
+import { safeRequestOptions } from '../lib/requestOptions.js';
 
 /**
  * Unified streaming interface. All providers implement:
@@ -22,10 +23,31 @@ function toOpenAIMessage(m) {
   };
 }
 
-export async function streamChat({ apiKey, baseURL, apiModel, messages, system, signal, onToken, maxTokens }) {
+/**
+ * @param {object} [args.extraBody] the model row's `requestOptions` — extra body
+ *   fields for gateways whose options are not part of the OpenAI format. Spread
+ *   FIRST, so every field below overrides it: a model row can pin an OpenRouter
+ *   upstream provider (the only way to ask for its context window) but can never
+ *   hijack `model`, `messages` or the streaming flags the SSE route depends on.
+ *   `max_tokens` is the useful exception — it is only set here when a caller asked
+ *   for a cap, so a row MAY carry one, which is also how you bound OpenRouter's
+ *   credit pre-authorization on a thin balance.
+ */
+export async function streamChat({
+  apiKey,
+  baseURL,
+  apiModel,
+  messages,
+  system,
+  signal,
+  onToken,
+  maxTokens,
+  extraBody,
+}) {
   const client = new OpenAI({ apiKey, ...(baseURL ? { baseURL } : {}) });
   const stream = await client.chat.completions.create(
     {
+      ...(safeRequestOptions(extraBody) || {}),
       model: apiModel,
       stream: true,
       // Only set when a caller needs a hard cap (the dashboard's key test asks for

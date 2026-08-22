@@ -26,6 +26,7 @@ import { Provider } from '../models/Provider.js';
 import { LlmModel } from '../models/LlmModel.js';
 import { SEED_COMPANIES, SEED_MODELS } from './seedRegistry.js';
 import { decryptSecret } from '../lib/secrets.js';
+import { safeRequestOptions } from '../lib/requestOptions.js';
 
 // --- cache ---------------------------------------------------------------
 
@@ -89,6 +90,11 @@ function toPublicModel(doc) {
     contextWindow: doc.contextWindow ?? null,
     maxOutput: doc.maxOutput ?? null,
     pricingUrl: doc.pricingUrl ?? null,
+    // Sanitized on the way IN to the cache, not at call time: a hostile or
+    // malformed value stored straight into Mongo becomes `null` here, once, rather
+    // than being re-validated in the middle of every stream. Never reaches the chat
+    // client — routes/models.js projects its own field list.
+    requestOptions: safeRequestOptions(doc.requestOptions),
     active: doc.active !== false,
     sortOrder: typeof doc.sortOrder === 'number' ? doc.sortOrder : 100,
   };
@@ -205,6 +211,9 @@ export async function seedRegistry() {
     // that expires, a model with a known SDK bug) instead of losing it on insert.
     pricingUrl: m.pricingUrl ?? null,
     notes: m.notes ?? null,
+    // Same reason as notes above: a seed row that pins a gateway provider is
+    // useless if the pin is dropped on insert.
+    requestOptions: m.requestOptions ?? null,
     active: true,
     sortOrder: (existingModels.size + i) * 10,
   }));

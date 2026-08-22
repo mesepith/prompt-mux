@@ -59,6 +59,7 @@ import {
   parseOwnerKey,
 } from '../lib/usageReport.js';
 import { fetchTextUrl } from '../lib/fetchUrl.js';
+import { normalizeRequestOptions } from '../lib/requestOptions.js';
 import { htmlToText, stripMdxArtifacts } from '../lib/htmlText.js';
 import {
   PRICE_SYSTEM_PROMPT,
@@ -370,6 +371,7 @@ function modelResponse(doc, { usageCount = 0 } = {}) {
     maxOutput: doc.maxOutput ?? null,
     pricingUrl: doc.pricingUrl ?? null,
     notes: doc.notes ?? null,
+    requestOptions: doc.requestOptions ?? null,
     active,
     sortOrder: doc.sortOrder ?? 100,
     // "Can a user actually pick this right now?" — needs the model on, its
@@ -564,6 +566,19 @@ function providerFields(body, { isCreate }) {
   return fields;
 }
 
+/**
+ * `requestOptions` — free-form body passthrough (lib/requestOptions.js).
+ *
+ * Absent from the body means "leave it alone", which is what lets a PATCH of one
+ * field not wipe a provider pin. An explicit null or empty string clears it.
+ */
+function pickRequestOptions(body) {
+  if (!('requestOptions' in body)) return undefined;
+  const { options, error } = normalizeRequestOptions(body.requestOptions);
+  if (error) throw badRequest(error);
+  return options;
+}
+
 function modelFields(body, { isCreate }) {
   const fields = {};
   const set = (key, value) => {
@@ -583,6 +598,7 @@ function modelFields(body, { isCreate }) {
   set('tagline', pickString(body, 'tagline', MAX_TAGLINE));
   set('notes', pickString(body, 'notes', MAX_NOTES));
   set('pricingUrl', pickUrl(body, 'pricingUrl'));
+  set('requestOptions', pickRequestOptions(body));
   set('vision', pickBool(body, 'vision'));
   set('pdf', pickBool(body, 'pdf'));
   set('active', pickBool(body, 'active'));

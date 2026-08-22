@@ -33,6 +33,9 @@
  *             images and read by the vision model)
  *   - contextWindow / maxOutput: informational, shown in the dashboard
  *   - pricingUrl: per-model pricing page, overrides the company's
+ *   - requestOptions: extra JSON merged into the provider request body, for
+ *             gateway options that are not part of the OpenAI wire format (see
+ *             lib/requestOptions.js). Adapter-owned fields always win over it.
  */
 export const SEED_COMPANIES = [
   {
@@ -254,7 +257,17 @@ export const SEED_MODELS = [
   // Slugs here are prefixed with the gateway on purpose. OpenRouter resells other
   // companies' models, so an unprefixed `claude-opus-5` row would collide with the
   // Anthropic one that already owns that slug — and `slug` is globally unique.
-  { id: 'openrouter-qwen3.8-27b', company: 'openrouter', name: 'Qwen3.8 27B', apiModel: 'qwen/qwen3.8-27b', tagline: 'Open-weight vision-language, thinking optional', price: { in: 0.4, out: 3.0, cachedIn: 0.04 }, vision: true, pdf: false, contextWindow: 262_144, maxOutput: 65_536, pricingUrl: 'https://openrouter.ai/qwen/qwen3.8-27b', notes: 'PRICE IS A FLOOR, NOT A RATE. Seven providers serve qwen/qwen3.8-27b at $0.40-$0.55 in / $3.00-$3.40 out, and OpenRouter picks one per request, so the cost shown can understate by up to ~37%. Seeded from the page headline, which is the cheapest endpoint (Chutes, $0.40/$3.00, cache read $0.04); GET /api/v1/models reports the modal $0.45/$3.20/$0.05. cacheWrite is null because only Alibaba posts one ($0.6875) and two of the seven offer no cache read at all. contextWindow/maxOutput are that same headline endpoint\'s 262k/65k — the model itself is 1M, but only Alibaba serves it. Pin a provider (body field provider.order, which this app does not send) if an exact price matters.' },
+  { id: 'openrouter-qwen3.8-27b', company: 'openrouter', name: 'Qwen3.8 27B', apiModel: 'qwen/qwen3.8-27b', tagline: 'Open-weight vision-language, thinking optional', price: { in: 0.4, out: 3.0, cachedIn: 0.04 }, vision: true, pdf: false, contextWindow: 262_144, maxOutput: 65_536, pricingUrl: 'https://openrouter.ai/qwen/qwen3.8-27b', notes: 'PRICE IS A FLOOR, NOT A RATE. Seven providers serve qwen/qwen3.8-27b at $0.40-$0.55 in / $3.00-$3.40 out, and OpenRouter picks one per request, so the cost shown can understate by up to ~37%. Seeded from the page headline, which is the cheapest endpoint (Chutes, $0.40/$3.00, cache read $0.04); GET /api/v1/models reports the modal $0.45/$3.20/$0.05. cacheWrite is null because only Alibaba posts one ($0.6875) and two of the seven offer no cache read at all. contextWindow/maxOutput are that same headline endpoint\'s 262k/65k — the model itself is 1M, but only Alibaba serves it. Pin a provider via requestOptions if an exact price matters — openrouter-qwen3.8-27b-1m does exactly that.' },
+
+  // Same model, same apiModel, pinned to the ONE upstream provider that serves it
+  // at 1M context. Six of the seven give 256k; Alibaba's endpoint is the exception,
+  // and a `provider` block is the only way to ask for it (`qwen/qwen3.8-27b@alibaba`
+  // is a 400 — verified 2026-08-21). Prices are Alibaba's own, so they are exact
+  // here rather than a floor, and it is the only endpoint that posts a cache-WRITE
+  // rate. `allow_fallbacks: false` is the deliberate trade: if Alibaba is down the
+  // request fails instead of quietly landing on a 256k provider, which would turn a
+  // 1M-context promise into a mid-conversation context-length error.
+  { id: 'openrouter-qwen3.8-27b-1m', company: 'openrouter', name: 'Qwen3.8 27B (1M)', apiModel: 'qwen/qwen3.8-27b', tagline: 'Same model, full 1M context via Alibaba', price: { in: 0.55, out: 3.3, cachedIn: 0.11, cacheWrite: 0.6875 }, vision: true, pdf: false, contextWindow: 1_000_000, maxOutput: 131_072, pricingUrl: 'https://openrouter.ai/qwen/qwen3.8-27b', requestOptions: { provider: { only: ['Alibaba'], allow_fallbacks: false } }, notes: 'Pinned to OpenRouter\'s Alibaba endpoint, the only one of the seven serving this model at 1M context (the rest are 256k). Because the provider is pinned, these prices are exact rather than a floor — and it is the dearest route: $0.55/$3.30 against $0.45/$3.20 unpinned. Two consequences. `allow_fallbacks: false` means an Alibaba outage fails the request rather than silently downgrading the context window. And OpenRouter pre-authorizes against maxOutput, so each request reserves about 131,072 x $3.30/1M = $0.43 of credit — a thin balance 402s here before it does on the unpinned row.' },
 
   // --- Demo (works without any API key, streams a sample artifact) ---
   { id: 'demo-artist', company: 'demo', name: 'Demo Artist', apiModel: 'demo-artist', tagline: 'Offline demo with live artifact', price: { in: 0, out: 0 }, vision: false, pdf: false, contextWindow: null, maxOutput: null },

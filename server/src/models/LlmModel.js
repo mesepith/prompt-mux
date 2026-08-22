@@ -71,6 +71,13 @@ const llmModelSchema = new mongoose.Schema(
     pricingUrl: { type: String, default: null, trim: true },
     notes: { type: String, default: null, trim: true },
 
+    // Extra JSON merged into the provider request body — see lib/requestOptions.js.
+    // Mixed because the shape belongs to the gateway, not to us: OpenRouter's
+    // `provider` routing block is the reason this exists, and it is what makes a
+    // 1M-context variant a second ROW rather than a code change. Adapter-owned
+    // fields (model, messages, stream, stream_options) always win over it.
+    requestOptions: { type: mongoose.Schema.Types.Mixed, default: null },
+
     active: { type: Boolean, default: true, index: true },
     sortOrder: { type: Number, default: 100 },
   },

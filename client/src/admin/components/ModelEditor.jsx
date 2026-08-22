@@ -43,6 +43,9 @@ function toFormState(model, isNew) {
     maxOutput: model.maxOutput ?? null,
     pricingUrl: model.pricingUrl || '',
     notes: model.notes || '',
+    // Held as text, not as an object: a half-typed edit has to survive a repaint,
+    // and the server is the authority on what is valid anyway.
+    requestOptions: model.requestOptions ? JSON.stringify(model.requestOptions, null, 2) : '',
     vision: Boolean(model.vision),
     pdf: Boolean(model.pdf),
     active: isNew ? true : Boolean(model.active),
@@ -93,6 +96,20 @@ function validate(form) {
     form.priceCacheWrite < form.priceIn
   ) {
     errors.priceCacheWrite = 'Cache writes cost more than plain input, not less — check this figure.';
+  }
+
+  // Only the parse is checked here. Which keys are allowed is the server's call
+  // (lib/requestOptions.js), and duplicating that list would leave two of them to
+  // drift apart.
+  if (form.requestOptions.trim()) {
+    try {
+      const parsed = JSON.parse(form.requestOptions);
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        errors.requestOptions = 'Must be a JSON object, like {"provider":{"only":["Alibaba"]}}.';
+      }
+    } catch {
+      errors.requestOptions = 'That isn\u2019t valid JSON.';
+    }
   }
 
   const context = validateCount(form.contextWindow, 'Context window');
@@ -221,6 +238,17 @@ export default function ModelEditor() {
       const before = original[key] ?? (typeof value === 'string' ? '' : null);
       if (value !== before) patch[key] = value;
     }
+    // Compared re-serialized, so reformatting the textarea is not a change while a
+    // real edit still is. Sent as a string; the server parses and validates it.
+    const beforeOptions = original.requestOptions ? JSON.stringify(original.requestOptions) : '';
+    let afterOptions = '';
+    try {
+      afterOptions = form.requestOptions.trim() ? JSON.stringify(JSON.parse(form.requestOptions)) : '';
+    } catch {
+      afterOptions = beforeOptions; // unparseable never reaches here — validate() blocks it
+    }
+    if (afterOptions !== beforeOptions) patch.requestOptions = afterOptions || null;
+
     const price = original.price || {};
     if (
       (price.in ?? null) !== form.priceIn ||
@@ -252,6 +280,7 @@ export default function ModelEditor() {
         maxOutput: form.maxOutput,
         pricingUrl: form.pricingUrl.trim(),
         notes: form.notes.trim(),
+        requestOptions: form.requestOptions.trim() || null,
         vision: form.vision,
         pdf: form.pdf,
         active: form.active,
@@ -457,6 +486,23 @@ export default function ModelEditor() {
 
         <Field label="Notes" hint="Internal only — never shown to chat users.">
           <TextArea value={form.notes} onChange={(value) => set('notes', value)} rows={2} />
+        </Field>
+
+        <Field
+          label="Request options (advanced)"
+          error={errors.requestOptions}
+          hint={
+            company?.name === 'OpenRouter'
+              ? 'Merged into the request body. OpenRouter routes to whichever provider it likes; pin one to get its context window — e.g. {"provider":{"only":["Alibaba"],"allow_fallbacks":false}} for the 1M window.'
+              : 'Merged into the request body, for gateway options outside the standard API. Leave empty unless you need one. model, messages and the streaming flags are refused.'
+          }
+        >
+          <TextArea
+            value={form.requestOptions}
+            onChange={(value) => set('requestOptions', value)}
+            rows={3}
+            placeholder={'{\n  "provider": { "only": ["Alibaba"] }\n}'}
+          />
         </Field>
 
         <div className="grid gap-4 sm:grid-cols-2">
