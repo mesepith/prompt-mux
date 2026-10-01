@@ -1,4 +1,5 @@
 /**
+ * @author Zahir Alam
  * Grant or revoke admin access from the command line.
  *
  *   npm --prefix server run make-admin -- me@example.com
