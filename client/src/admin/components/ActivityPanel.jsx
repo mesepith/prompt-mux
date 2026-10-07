@@ -1,3 +1,8 @@
+/**
+ * @author: Zahir Alam
+ * @file: ActivityPanel.jsx
+ * @desc: Admin panel component that displays the audit trail of admin actions and authentication events. It allows filtering by event type and provides a refresh button to reload the data from the server. The component uses React hooks for state management and effects, and it leverages a custom store for fetching and managing audit entries.
+ */
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
 import { useAdminStore } from '../useAdminStore.js';
