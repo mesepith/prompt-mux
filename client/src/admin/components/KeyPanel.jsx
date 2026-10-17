@@ -1,3 +1,7 @@
+/**
+ * @author: Zahir Alam
+ * @Desc: Admin panel component for managing API keys of different providers. It allows setting, removing, testing, and discovering models associated with a provider's API key. The component uses React hooks for state management and effects, and it leverages a custom store for fetching and managing provider data.
+ */
 import { useState } from 'react';
 import { CircleAlert, CircleCheck, Eye, EyeOff, KeyRound, Radar, ShieldCheck, Trash2, Zap } from 'lucide-react';
 import { useAdminStore } from '../useAdminStore.js';
