@@ -19,6 +19,8 @@ import {
 } from './ui.jsx';
 
 /**
+ * @author: Zahir Alam
+ * @Desc: A React component that displays a list of IDs. If the list is empty, it shows a message passed via the `empty` prop. Otherwise, it renders each ID in a styled container.
  * One company's API key: set it, remove it, test it, and ask the provider which
  * models it actually serves. The key only ever travels one way — the API returns
  * the last four digits and nothing else, so there is no "reveal" here by design.
