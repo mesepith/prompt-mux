@@ -17,6 +17,10 @@ import { fullDate, humanizeEvent, timeAgo } from '../lib/format.js';
  * the already-fetched page, so filtering never needs another request.
  */
 
+/**
+ * @author: Zahir Alam
+ * @Desc: Maximum number of characters to display in the details column before truncating. If the details exceed this limit, they will be truncated and an ellipsis will be shown. The full details can be viewed by hovering over the truncated text.
+ */
 const DETAIL_MAX_CHARS = 120;
 
 function eventTone(event) {
