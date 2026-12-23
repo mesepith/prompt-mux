@@ -40,6 +40,11 @@ function formatMetadata(metadata) {
     .join('  ');
 }
 
+/**
+ * @author: Zahir Alam
+ * @function: ActivityPanel
+ * @desc: Main component that renders the activity panel. It fetches audit entries from the store, manages loading state, and handles filtering of events. The component displays a table of audit entries with columns for when the event occurred, the event type, who performed the action, the IP address, and additional details.
+ */
 export default function ActivityPanel() {
   const auditEntries = useAdminStore((s) => s.auditEntries);
   const refreshAudit = useAdminStore((s) => s.refreshAudit);
